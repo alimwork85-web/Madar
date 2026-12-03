@@ -89,5 +89,5 @@ Add site starts at Address, and Name follows it until the user writes another: `
 Changes save at once. An error appears under its control. Every control is reachable with Tab and has an access key.
 
 ## Tray menu
-Open wheel, Settings, Pause (Resume when paused), Theme, separator, Exit. Theme opens the 8 themes; a choice saves at once and the wheel shows it when it next opens. The Theme box in an open Settings window follows.
+Open wheel, Settings, Pause (Resume when paused), Theme, Check for updates, separator, Exit. Check for updates opens the latest GitHub release in the default browser. Theme opens the 8 themes; a choice saves at once and the wheel shows it when it next opens. The Theme box in an open Settings window follows.
 A Windows menu drawn in the theme's colors: plate color, 34 px rows, round corners, an icon and 14 px text per row, the chosen row an accent fill with round corners as in the wheel. A row of Theme shows a disc of that theme's slot color around its accent, and a check mark at the current one. No motion.

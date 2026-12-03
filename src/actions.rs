@@ -193,6 +193,13 @@ pub fn run(action: Action, c: &Config) -> Result<(), String> {
     }
 }
 
+/// Where new versions are published. Madar checks nothing itself; the browser shows it.
+const RELEASES: &str = "https://github.com/alimwork85-web/Madar/releases/latest";
+
+pub fn open_releases() -> Result<(), String> {
+    shell(RELEASES, "", None, PCWSTR::null())
+}
+
 fn open(action: Action, c: &Config) -> Result<(), String> {
     match plan(action, c)? {
         Plan::Shell { file, args, dir } => shell(&file, &args, dir.as_deref(), PCWSTR::null()),

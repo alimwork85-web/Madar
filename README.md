@@ -36,7 +36,8 @@ Skip leaves the wheel empty. Either way it is asked only once.
   Back and Forward open the wheel once the button has been down 0.2 s with the pointer at rest.
   A shorter tap reaches the window under the pointer as usual, so the browser still goes back.
   Ctrl + Middle opens the wheel at once.
-- Click the tray icon. A right click shows its menu: Open wheel, Settings, Pause, Theme, Exit.
+- Click the tray icon. A right click shows its menu: Open wheel, Settings, Pause, Theme, Check for updates, Exit.
+  Check for updates opens the latest release in your browser; Madar itself checks nothing.
 - Start madar.exe again. A copy that is already running shows its wheel and the new one exits.
 
 <h2><img src="assets/titles/using.svg" alt="Using it"></h2>
@@ -180,7 +181,7 @@ Rust stable with the MSVC toolchain, then:
     cargo build --release
 
 The result is `target\release\madar.exe`. There are two direct dependencies: `serde_json` and `windows`.
-The program needs no account and has no updater. Its only network calls fetch site icons, as described under Site icons.
+The program needs no account and has no updater: Check for updates only opens the releases page. Its only network calls fetch site icons, as described under Site icons.
 
 <h2><img src="assets/titles/license.svg" alt="License"></h2>
 

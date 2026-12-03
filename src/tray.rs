@@ -35,6 +35,7 @@ const EXIT: u32 = 4;
 const EDIT: u32 = 7;
 const REPLACE: u32 = 8;
 const REMOVE: u32 = 9;
+const UPDATES: u32 = 31;
 /// Clear of the theme ids, which start at 10.
 const REFRESH: u32 = 30;
 /// The first of one id per theme, in the order of `THEMES`.
@@ -52,6 +53,8 @@ pub enum Command {
     OpenWheel,
     Settings,
     TogglePause,
+    /// Opens the latest release in the browser.
+    Updates,
     /// Index in `THEMES`.
     Theme(usize),
     Exit,
@@ -183,6 +186,7 @@ unsafe fn track(m: HMENU, hwnd: HWND, paused: bool, theme: &str, at: POINT) -> O
                 CheckMenuRadioItem(themes, id, id, id, only).ok()?;
             }
         }
+        AppendMenuW(m, MF_STRING, UPDATES as usize, w!("Check for &updates")).ok()?;
         AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()).ok()?;
         AppendMenuW(m, MF_STRING, EXIT as usize, w!("E&xit")).ok()?;
         SetMenuDefaultItem(m, OPEN, 0).ok()?;
@@ -194,6 +198,7 @@ unsafe fn track(m: HMENU, hwnd: HWND, paused: bool, theme: &str, at: POINT) -> O
                 SETTINGS as usize,
                 pause,
                 look::THEMES_MENU,
+                UPDATES as usize,
                 look::SEPARATOR,
                 EXIT as usize,
             ];
@@ -277,6 +282,7 @@ fn command(id: u32) -> Option<Command> {
         OPEN => Command::OpenWheel,
         SETTINGS => Command::Settings,
         PAUSE => Command::TogglePause,
+        UPDATES => Command::Updates,
         EXIT => Command::Exit,
         _ => {
             let i = id.checked_sub(THEME)? as usize;
@@ -358,6 +364,7 @@ mod tests {
         assert_eq!(command(OPEN), Some(Command::OpenWheel));
         assert_eq!(command(SETTINGS), Some(Command::Settings));
         assert_eq!(command(PAUSE), Some(Command::TogglePause));
+        assert_eq!(command(UPDATES), Some(Command::Updates));
         assert_eq!(command(EXIT), Some(Command::Exit));
         for (i, id) in (THEME..).take(THEMES.len()).enumerate() {
             assert_eq!(command(id), Some(Command::Theme(i)));

@@ -1116,6 +1116,11 @@ fn tray_menu(hwnd: HWND, at: POINT) {
                 Err(p) => warn(&p.text),
             }
         }
+        Some(tray::Command::Updates) => {
+            if let Err(e) = actions::open_releases() {
+                warn(&format!("The releases page could not open: {e}"));
+            }
+        }
         Some(tray::Command::Exit) => {
             let _ = unsafe { DestroyWindow(hwnd) };
         }

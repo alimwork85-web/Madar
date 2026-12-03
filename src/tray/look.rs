@@ -109,6 +109,7 @@ pub fn row(data: usize) -> (&'static str, char) {
         SETTINGS => ("&Settings", '\u{E713}'),
         PAUSE => ("&Pause", '\u{E769}'),
         EXIT => ("E&xit", '\u{E7E8}'),
+        UPDATES => ("Check for &updates", '\u{E895}'),
         EDIT => ("&Edit", '\u{E70F}'),
         REPLACE => ("Replace from &Start", '\u{E8AB}'),
         REMOVE => ("&Remove", '\u{E738}'),
