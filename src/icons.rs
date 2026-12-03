@@ -1,10 +1,11 @@
-//! Program icons for the Apps page.
+//! Program icons for the Apps pages, and the saved icons of sites.
 //!
 //! The shell keeps about 10 MB once it has read an icon, so a short child
 //! process (`madar --icons`) reads them and sends the pixels back.
 
 use crate::actions;
 use crate::config::Config;
+use crate::favicon;
 use crate::wheel::paint::{contrast_of, luminance};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -119,19 +120,21 @@ impl Icons {
     /// Starts loading the icons that are not in the cache yet.
     pub fn request(&mut self, c: &Config, scale: f32) {
         self.collect();
-        let apps = || c.my_apps.iter().chain(&c.apps).chain(&c.tools);
+        let sites: Vec<String> = c.sites.iter().filter_map(|s| favicon::saved(&s.url)).collect();
+        let apps = c.my_apps.iter().chain(&c.apps).chain(&c.tools);
+        let keys: Vec<&String> = apps.map(|a| &a.path).chain(&sites).collect();
         let size = if c.show_names { WITH_NAME } else { ALONE };
         let side = (size * scale).round() as u32;
         if side != self.side {
             self.side = side;
             self.cache.clear();
         }
-        self.cache.retain(|path, _| apps().any(|a| a.path == *path));
+        self.cache.retain(|path, _| keys.contains(&path));
         let mut missing = Vec::new();
-        for a in apps() {
-            if !self.cache.contains_key(&a.path) {
-                self.cache.insert(a.path.clone(), None);
-                missing.push(a.path.clone());
+        for &key in &keys {
+            if !self.cache.contains_key(key) {
+                self.cache.insert(key.clone(), None);
+                missing.push(key.clone());
             }
         }
         if missing.is_empty() {
@@ -230,8 +233,12 @@ fn receive(input: &mut impl Read) -> std::io::Result<Option<Icon>> {
     Ok(Icon::new(w, h, pixels))
 }
 
-/// The shell's icon for a program or a shortcut. Needs COM on this thread.
+/// The shell's icon for a program or a shortcut, or a saved site icon. Needs COM on this thread.
 fn load(path: &str, side: u32) -> Option<Icon> {
+    if favicon::is_image(path) {
+        let (w, h, pixels) = favicon::load(path, side)?;
+        return Icon::new(w, h, pixels);
+    }
     actions::program(path, true).ok()?;
     unsafe {
         let item: IShellItemImageFactory =

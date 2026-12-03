@@ -279,6 +279,8 @@ pub enum Change {
     /// Another program from the Start menu, in the same place.
     Replace,
     Remove,
+    /// A site's icon fetched again; the wheel does it without this window.
+    Refresh,
 }
 
 /// Changes one item for the wheel. The settings window owns what is shown; it
@@ -306,6 +308,7 @@ pub fn change(host: Host, list: List, index: usize, what: Change) -> windows::co
     match what {
         Change::Edit => item(EDIT),
         Change::Remove => item(REMOVE),
+        Change::Refresh => {}
         Change::Replace => {
             if let Some(made) = from_start(hwnd) {
                 apply(list.field(), Some(index), |c| list.put(c, index, made));

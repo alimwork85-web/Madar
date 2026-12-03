@@ -440,6 +440,9 @@ impl Painter {
         if let Some(image) = &slot.image {
             return self.image(rt, image, x, y, icons::ALONE, fill);
         }
+        if slot.letter {
+            return self.letter(rt, slot.icon, (x, y), icons::ALONE, ink, fill);
+        }
         let glyph = slot.icon.encode_utf8(&mut [0; 4]).to_string();
         let icon = self.layout(&glyph, &self.big_icon, 40.0, 40.0)?;
         let plain = D2D1_DRAW_TEXT_OPTIONS_NONE;
@@ -476,12 +479,42 @@ impl Painter {
             let plain = D2D1_DRAW_TEXT_OPTIONS_NONE;
             match &slot.image {
                 Some(image) => self.image(rt, image, x, top + 12.0, icons::WITH_NAME, fill)?,
+                None if slot.letter => {
+                    let at = (x, top + 12.0);
+                    self.letter(rt, slot.icon, at, icons::WITH_NAME, ink, fill)?
+                }
                 None => rt.DrawTextLayout(pt!(x - 15.0, top), &icon, ink, plain),
             }
             rt.DrawTextLayout(pt!(x + 15.0, top), &digit, ink, plain);
             // The layout centers its text in 36 px, so shift up by half the spare room.
             let label_top = top + 26.0 - (36.0 - text_h) / 2.0;
             rt.DrawTextLayout(pt!(x - width / 2.0, label_top), &label, ink, plain);
+        }
+        Ok(())
+    }
+
+    /// A letter on a disc of the text color, centered on `at`.
+    fn letter(
+        &self,
+        rt: &ID2D1DCRenderTarget,
+        c: char,
+        (x, y): (f32, f32),
+        size: f32,
+        ink: &ID2D1SolidColorBrush,
+        fill: u32,
+    ) -> Result<()> {
+        let r = size / 2.0;
+        let disc = D2D1_ELLIPSE {
+            point: pt!(x, y),
+            radiusX: r,
+            radiusY: r,
+        };
+        let text = self.layout(c.encode_utf8(&mut [0; 4]), &self.label, size, size)?;
+        unsafe {
+            rt.FillEllipse(&disc, ink);
+            let on_disc = rt.CreateSolidColorBrush(&color(fill), None)?;
+            let plain = D2D1_DRAW_TEXT_OPTIONS_NONE;
+            rt.DrawTextLayout(pt!(x - r, y - r), &text, &on_disc, plain);
         }
         Ok(())
     }

@@ -112,6 +112,7 @@ pub fn row(data: usize) -> (&'static str, char) {
         EDIT => ("&Edit", '\u{E70F}'),
         REPLACE => ("Replace from &Start", '\u{E8AB}'),
         REMOVE => ("&Remove", '\u{E738}'),
+        REFRESH => ("Re&fresh icon", '\u{E72C}'),
         _ if data == RESUME => ("&Resume", '\u{E768}'),
         _ if data == THEMES_MENU => ("&Theme", '\u{E790}'),
         id => {

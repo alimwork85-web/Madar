@@ -35,6 +35,8 @@ const EXIT: u32 = 4;
 const EDIT: u32 = 7;
 const REPLACE: u32 = 8;
 const REMOVE: u32 = 9;
+/// Clear of the theme ids, which start at 10.
+const REFRESH: u32 = 30;
 /// The first of one id per theme, in the order of `THEMES`.
 const THEME: u32 = 10;
 
@@ -233,10 +235,10 @@ unsafe fn track_item(m: HMENU, hwnd: HWND, site: bool, theme: &str, at: POINT) -
     }
 }
 
-/// The Start menu holds programs, so a site has no Replace.
+/// The Start menu holds programs, so a site has no Replace; only a site has an icon to fetch.
 fn item_ids(site: bool) -> &'static [u32] {
     if site {
-        &[EDIT, REMOVE]
+        &[EDIT, REFRESH, REMOVE]
     } else {
         &[EDIT, REPLACE, REMOVE]
     }
@@ -247,6 +249,7 @@ fn change(id: u32) -> Option<Change> {
         EDIT => Some(Change::Edit),
         REPLACE => Some(Change::Replace),
         REMOVE => Some(Change::Remove),
+        REFRESH => Some(Change::Refresh),
         _ => None,
     }
 }
@@ -368,7 +371,7 @@ mod tests {
     fn item_commands() {
         let chosen = |site| item_ids(site).iter().map(|&id| change(id).expect("id"));
         assert!(chosen(false).eq([Change::Edit, Change::Replace, Change::Remove]));
-        assert!(chosen(true).eq([Change::Edit, Change::Remove]));
+        assert!(chosen(true).eq([Change::Edit, Change::Refresh, Change::Remove]));
         for other in [0, OPEN, EXIT, THEME] {
             assert_eq!(change(other), None, "{other}");
         }

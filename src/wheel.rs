@@ -78,6 +78,8 @@ pub struct Slot {
     pub icon: char,
     /// Drawn instead of `icon` once it is loaded.
     pub image: Option<Rc<Icon>>,
+    /// `icon` is a site's first letter, drawn on a disc until its icon is saved.
+    pub letter: bool,
     pub target: Target,
 }
 
@@ -86,7 +88,18 @@ fn slot(label: &str, icon: char, target: Target) -> Slot {
         label: label.to_string(),
         icon,
         image: None,
+        letter: false,
         target,
+    }
+}
+
+/// A site shows its first letter or digit until its own icon is saved.
+fn site(label: &str, i: usize) -> Slot {
+    let first = label.chars().find(|c| c.is_alphanumeric());
+    let first = first.and_then(|c| c.to_uppercase().next());
+    Slot {
+        letter: first.is_some(),
+        ..slot(label, first.unwrap_or('\u{E774}'), Target::Do(Action::Site(i)))
     }
 }
 
@@ -146,7 +159,7 @@ pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
         ),
         Page::Sites => folder(
             (c.sites.iter().enumerate())
-                .map(|(i, s)| slot(&s.label, '\u{E774}', Do(Site(i))))
+                .map(|(i, s)| site(&s.label, i))
                 .collect(),
             "Add site",
         ),

@@ -6,6 +6,7 @@ mod autostart;
 mod bluetooth;
 mod brightness;
 mod config;
+mod favicon;
 mod icons;
 mod maintenance;
 mod power;
@@ -19,7 +20,7 @@ use audio::output::Device;
 use audio::{Audio, Order, Volume};
 use brightness::Light;
 use config::{Config, Mouse};
-use settings::{Field, List, Problem};
+use settings::{Change, Field, List, Problem};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -273,7 +274,7 @@ impl App {
         self.slots = wheel::slots(page, &self.config);
         self.hot = None;
         self.hub_hot = false;
-        if matches!(page, Page::MyApps | Page::Apps | Page::Tools) {
+        if matches!(page, Page::MyApps | Page::Apps | Page::Tools | Page::Sites) {
             self.icons.request(&self.config, self.scale);
             self.show_icons();
         }
@@ -489,22 +490,42 @@ impl App {
     }
 
     fn show_icons(&mut self) {
+        let c = &self.config;
         for slot in &mut self.slots {
-            let app = match slot.target {
-                Target::Do(Action::MyApp(i)) => self.config.my_apps.get(i),
-                Target::Do(Action::App(i)) => self.config.apps.get(i),
-                Target::Do(Action::Tool(i)) => self.config.tools.get(i),
-                _ => None,
+            let key = match slot.target {
+                Target::Do(Action::MyApp(i)) => c.my_apps.get(i).map(|a| a.path.clone()),
+                Target::Do(Action::App(i)) => c.apps.get(i).map(|a| a.path.clone()),
+                Target::Do(Action::Tool(i)) => c.tools.get(i).map(|a| a.path.clone()),
+                Target::Do(Action::Site(i)) => c.sites.get(i).and_then(|s| favicon::saved(&s.url)),
+                _ => continue,
             };
-            if app.is_some() {
-                slot.image = app.and_then(|a| self.icons.get(&a.path));
-            }
+            slot.image = key.and_then(|k| self.icons.get(&k));
         }
+    }
+
+    /// Saved site icons finished; loads them for the wheel.
+    fn site_icons_saved(&mut self) {
+        if self.visible {
+            self.icons.request(&self.config, self.scale);
+        }
+    }
+
+    /// Fetches a site's icon again, keeping the wheel open.
+    fn refresh_icon(&mut self, index: usize) {
+        let Some(site) = self.config.sites.get(index) else {
+            return;
+        };
+        favicon::forget(&site.url);
+        favicon::fetch(vec![site.url.clone()], self.hwnd);
+        self.icons.request(&self.config, self.scale);
+        self.show_icons();
+        self.draw();
     }
 
     fn icon_loaded(&mut self) {
         self.icons.collect();
-        if self.visible && matches!(self.page, Page::MyApps | Page::Apps | Page::Tools) {
+        let pages = [Page::MyApps, Page::Apps, Page::Tools, Page::Sites];
+        if self.visible && pages.contains(&self.page) {
             self.show_icons();
             self.draw();
         }
@@ -967,6 +988,10 @@ fn apply_config(new: Config) -> Result<(), Problem> {
         return Err(problem(text));
     }
     with_app(|a| {
+        if field == Field::Sites {
+            favicon::tidy(&new);
+            favicon::fetch(favicon::missing(&new), a.hwnd);
+        }
         a.config = new;
         a.unreadable = false;
         if a.visible {
@@ -1061,6 +1086,10 @@ fn item_menu(hwnd: HWND, at: POINT) {
     };
     let before = unsafe { GetForegroundWindow() };
     let chosen = tray::item_menu(hwnd, list == List::Sites, &theme, at);
+    if chosen == Some(Change::Refresh) {
+        with_app(|a| a.refresh_icon(index));
+    }
+    let chosen = chosen.filter(|c| *c != Change::Refresh);
     if chosen.is_some() {
         // While the wheel still holds the foreground, which it gives away on closing.
         settings::front();
@@ -1227,6 +1256,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         brightness::WM_LIGHT => with_app(App::light_answered),
         audio::WM_AUDIO => with_app(App::sound_answered),
         icons::WM_ICON => with_app(App::icon_loaded),
+        favicon::WM_SITE_ICONS => with_app(App::site_icons_saved),
         WM_CLIPBOARDUPDATE => {
             search::copied();
             Some(())
@@ -1323,6 +1353,7 @@ fn start(config: Config, unreadable: bool) -> windows::core::Result<()> {
     let _ = unsafe { AddClipboardFormatListener(hwnd) };
     // Draws once while hidden, so the first real frame is fast.
     app.go(Page::Root);
+    favicon::fetch(favicon::missing(&app.config), hwnd);
     // At sign-in the taskbar may not exist yet; its broadcast adds the icon then.
     app.tray.add();
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -1356,6 +1387,10 @@ fn main() {
             // The parent may be gone; nobody is left to tell.
             let _ = icons::child(side, args);
         }
+        return;
+    }
+    if first.as_deref() == Some(favicon::CHILD) {
+        favicon::child(std::env::args().skip(2));
         return;
     }
     unsafe {

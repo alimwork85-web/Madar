@@ -9,7 +9,7 @@
 </p>
 
 Madar shows a wheel of eight places at the mouse pointer: your programs, your sites, a Google search of the copied text,
-system commands, and volume, brightness and Bluetooth. It is one EXE, makes no network calls and needs no account.
+system commands, and volume, brightness and Bluetooth. It is one EXE and needs no account. Its only network calls fetch the icons of your sites, from the sites themselves.
 
 Developer: Ali Alhumedi.
 
@@ -46,6 +46,7 @@ The interface is in English.
 - Esc closes the wheel. Clicking the hub works like Backspace.
 - Right-click an item in My Apps, Apps, Tools or Sites for its menu: Edit, Replace from Start, Remove.
   Replace from Start puts another Start menu program in the same place and is not shown for sites.
+  A site has Refresh icon instead, which fetches its icon again.
   Remove asks first and takes the item off the wheel only; the program and its files stay.
   Afterwards the wheel opens again on the same page, ready for the next item.
 
@@ -70,6 +71,16 @@ Every page has eight places. At the top level, clockwise from the top:
 While a list is not full, its next free place reads Add app or Add site and opens Settings at that list.
 All other free places stay empty and the keyboard skips them.
 
+### Site icons
+
+Each site shows its own icon, fetched from the site itself: the icon its page names (`apple-touch-icon` first), else `/favicon.ico`.
+Madar fetches it once, when the site is added or its address moves to another host, and at start for a site that has none yet.
+Opening the wheel never touches the network. Only https is used, a page or image over 1 MB is not read, and each request gives up after 5 s.
+The download is decoded in a short child process and only a 128 px PNG is kept, in `icons` next to the settings file,
+named after the host (`youtube.com.png`), so sites on one host share it. Icons that no site uses any more are deleted.
+A site without an icon, offline or on an internal network, shows the first letter of its name on a disc; Madar does not try it
+again by itself. Refresh icon in the site's menu tries again.
+
 <h2><img src="assets/titles/system.svg" alt="System"></h2>
 
 System opens a page of its own. Clockwise from the top: Run, Task Manager, Restart Explorer, Admin Terminal,
@@ -89,7 +100,7 @@ the mouse or a key turns them on. Whether Windows then asks to sign in is a Wind
 <h2><img src="assets/titles/google.svg" alt="Google"></h2>
 
 One press opens the results for the copied text in the default browser, or Google itself when there is none.
-The copied text goes to Google through the browser. Madar itself makes no network calls.
+The copied text goes to Google through the browser; Madar itself never sends it.
 
 Text counts as none when the program that copied it excludes it from others, when it is longer than 300 characters,
 when it was copied more than 2 minutes ago, or when it was copied before Madar started. The clipboard is read and never changed.
@@ -162,7 +173,7 @@ Rust stable with the MSVC toolchain, then:
     cargo build --release
 
 The result is `target\release\madar.exe`. There are two direct dependencies: `serde_json` and `windows`.
-The program makes no network calls, needs no account and has no updater.
+The program needs no account and has no updater. Its only network calls fetch site icons, as described under Site icons.
 
 <h2><img src="assets/titles/license.svg" alt="License"></h2>
 
