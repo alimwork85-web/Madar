@@ -29,7 +29,7 @@ The interface is in English.
 
 - Press Ctrl+Space. This is the default; Settings can change it.
 - Hold the mouse button chosen in Settings: Back (the default), Forward or Ctrl + Middle. None turns it off.
-  Back and Forward open the wheel after 0.2 s, or at once when the pointer moves while the button is down.
+  Back and Forward open the wheel once the button has been down 0.2 s with the pointer at rest.
   A shorter tap reaches the window under the pointer as usual, so the browser still goes back.
   Ctrl + Middle opens the wheel at once.
 - Click the tray icon. A right click shows its menu: Open wheel, Settings, Pause, Theme, Exit.
@@ -39,6 +39,9 @@ The interface is in English.
 
 - Click a slot to open it. Click outside the wheel to close it.
 - Hold the summon button and drag, then release on a slot.
+- With Back or Forward, a quick flick needs no wheel at all: press, move toward a slot of the first page and let go
+  before resting. Google and Menu run at once; a folder such as Apps opens on its own page.
+  Resting while the button is down shows the wheel with that slot highlighted. Letting go where you pressed does nothing.
 - A digit opens the slot with that number. The number pad works too.
 - Arrows, Tab and Shift+Tab move between slots. On the Sound & Light page Up and Down change the volume instead.
 - Enter opens the highlighted slot. With none highlighted it works like Backspace.

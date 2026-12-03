@@ -751,7 +751,13 @@ impl App {
         self.running = None;
         match result {
             Ok(()) => self.close(),
-            Err(e) => self.tell(&e),
+            Err(e) => {
+                // After a mark the wheel never showed; it shows to tell.
+                if !self.visible {
+                    self.open(false);
+                }
+                self.tell(&e);
+            }
         }
     }
 
@@ -824,6 +830,9 @@ impl App {
         self.open_at(start, true);
         self.summon = Some(start);
         self.dragged = dragged;
+        if dragged {
+            self.set_hot(self.drag_hit(cursor()));
+        }
     }
 
     fn stop_waiting(&mut self) {
@@ -847,8 +856,12 @@ impl App {
         let Some(start) = self.summon else { return };
         let (dx, dy) = ((p.x - start.x) as f32, (p.y - start.y) as f32);
         self.dragged |= dx.hypot(dy) > self.drag;
-        if self.dragged && self.waiting {
-            self.open_held();
+        if self.waiting {
+            // A moving pointer draws a mark; the wheel shows once it rests.
+            if self.dragged {
+                unsafe { SetTimer(Some(self.hwnd), HOLD, HOLD_MS, None) };
+            }
+            return;
         }
         if self.dragged {
             self.set_hot(self.drag_hit(p));
@@ -858,10 +871,12 @@ impl App {
     fn summon_up(&mut self, p: POINT) {
         self.summon_move(p);
         if self.waiting {
-            // A tap: the window under the pointer gets the click it would have had.
             self.stop_waiting();
-            self.summon = None;
-            trigger::click(self.button());
+            match self.summon.take() {
+                Some(start) if self.dragged => self.mark(start, p),
+                // A tap: the window under the pointer gets the click it would have had.
+                _ => trigger::click(self.button()),
+            }
         }
         if self.summon.take().is_some() && self.dragged {
             // Letting go in the middle only ends the drag.
@@ -871,6 +886,26 @@ impl App {
         }
         // Lets a hook kept alive by the held button stop when it is not needed.
         let _ = self.hook.update(self.button(), self.visible);
+    }
+
+    /// A drag let go before the wheel showed: the slot of the first page in its
+    /// direction, without drawing the wheel. A folder opens on its own page.
+    fn mark(&mut self, start: POINT, p: POINT) {
+        let (dx, dy) = ((p.x - start.x) as f32, (p.y - start.y) as f32);
+        // Back where it started: nothing.
+        if dx.hypot(dy) <= self.drag {
+            return;
+        }
+        self.go(Page::Root);
+        let i = wheel::slot_at_angle(dx, dy, self.slots.len());
+        match self.slots.get(i).map(|s| s.target) {
+            Some(Target::Open(page)) => {
+                self.open_at(start, true);
+                self.go(page);
+            }
+            Some(_) => self.choose(i),
+            None => {}
+        }
     }
 
     fn left_up(&mut self, p: POINT) {
