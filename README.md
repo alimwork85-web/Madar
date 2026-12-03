@@ -20,7 +20,7 @@ Developer: Ali Alhumedi.
 <h2><img src="assets/titles/download.svg" alt="Download"></h2>
 
 Take `Madar-v0.4.0-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
-There is no installer. The EXE is not signed, so SmartScreen may warn: More info, then Run anyway.
+There is no installer. The EXE is not signed yet ([Code signing policy](#code-signing-policy)), so SmartScreen may warn: More info, then Run anyway.
 A `.sha256` file next to it holds its checksum.
 
 The interface is in English.
@@ -183,6 +183,23 @@ Rust stable with the MSVC toolchain, then:
 
 The result is `target\release\madar.exe`. There are two direct dependencies: `serde_json` and `windows`.
 The program needs no account and has no updater: Check for updates only opens the releases page. Its only network calls fetch site icons, as described under Site icons.
+
+<h2 id="code-signing-policy"><img src="assets/titles/signing.svg" alt="Code signing policy"></h2>
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+The project has applied; until signing starts, the EXE is not signed.
+
+Only the EXE built from this repository by its [release workflow](.github/workflows/release.yml) is signed, and each
+signing is approved by hand.
+
+| Role | Members |
+|---|---|
+| Committers and reviewers | [Ali Alhumedi](https://github.com/alimwork85-web) |
+| Approvers | [Ali Alhumedi](https://github.com/alimwork85-web) |
+
+Privacy: this program will not transfer any information to other networked systems unless specifically requested by the user
+or the person installing or operating it. Its only network calls fetch the icons of the sites the user added, as described
+under Site icons.
 
 <h2><img src="assets/titles/license.svg" alt="License"></h2>
 

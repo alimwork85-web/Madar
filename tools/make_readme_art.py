@@ -40,6 +40,7 @@ TITLES = [
     ("file", "The settings file", "Ember"),
     ("measured", "Measured", "Midnight"),
     ("building", "Building", "Solar"),
+    ("signing", "Code signing policy", "Aqua"),
     ("license", "License", "Meadow"),
 ]
 # Medians of 15 runs of the 0.2.0 release build, in milliseconds.
