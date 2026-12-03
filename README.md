@@ -28,7 +28,10 @@ The interface is in English.
 <h2><img src="assets/titles/opening.svg" alt="Opening the wheel"></h2>
 
 - Press Ctrl+Space. This is the default; Settings can change it.
-- Press the mouse button chosen in Settings: Back (the default), Forward or Ctrl + Middle. None turns it off.
+- Hold the mouse button chosen in Settings: Back (the default), Forward or Ctrl + Middle. None turns it off.
+  Back and Forward open the wheel after 0.2 s, or at once when the pointer moves while the button is down.
+  A shorter tap reaches the window under the pointer as usual, so the browser still goes back.
+  Ctrl + Middle opens the wheel at once.
 - Click the tray icon. A right click shows its menu: Open wheel, Settings, Pause, Theme, Exit.
 - Start madar.exe again. A copy that is already running shows its wheel and the new one exits.
 

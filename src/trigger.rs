@@ -80,6 +80,31 @@ pub fn unpack(l: LPARAM) -> POINT {
     }
 }
 
+/// Marks the clicks Madar sends itself, so the hook lets them through.
+const OURS: usize = 0x4D41_4441; // "MADA"
+
+/// Sends a click of Back or Forward to the window under the pointer.
+pub fn click(button: Mouse) {
+    let data = match button {
+        Mouse::Back => XBUTTON1,
+        Mouse::Forward => XBUTTON2,
+        _ => return,
+    };
+    let input = |flags| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                mouseData: data as u32,
+                dwFlags: flags,
+                dwExtraInfo: OURS,
+                ..Default::default()
+            },
+        },
+    };
+    let inputs = [input(MOUSEEVENTF_XDOWN), input(MOUSEEVENTF_XUP)];
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+}
+
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static BUTTON: AtomicU8 = AtomicU8::new(0);
 static WATCH_PRESSES: AtomicBool = AtomicBool::new(false);
@@ -165,8 +190,9 @@ fn button_of(msg: u32, data: u32) -> u8 {
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
-        if code == HC_ACTION as i32 {
-            let info = &*(l.0 as *const MSLLHOOKSTRUCT);
+        let info = || &*(l.0 as *const MSLLHOOKSTRUCT);
+        if code == HC_ACTION as i32 && info().dwExtraInfo != OURS {
+            let info = info();
             let post = |m| {
                 let hwnd = HWND(TARGET.load(Relaxed) as *mut _);
                 let _ = PostMessageW(Some(hwnd), m, WPARAM(0), pack(info.pt));

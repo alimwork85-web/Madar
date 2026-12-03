@@ -20,6 +20,7 @@ Signature: the eight-slot wheel and the eight-slot app icon are the same shape.
 | Label / digit | 13 / 12, Segoe UI Variable Text, regular |
 | First slot | centered at 12 o'clock, then clockwise |
 
+Mouse button: Back or Forward held 200 ms, or moved past the drag distance while down, opens the wheel where it went down; a shorter tap is sent on to the window under the pointer. Ctrl + Middle opens at once. Pressing it while the wheel shows closes the wheel.
 Sizes: Large as above, Medium 85%, Small 75%; icons, text and gaps follow. A choice waits for the next opening. The drag distance that presses a slot stays the same at every size.
 
 Order: My Apps, Apps, Sites, Google, System, Menu (opens Windows Settings), Sound & Light, Tools. A folder replaces the slots in place. Every page shows 8 places.

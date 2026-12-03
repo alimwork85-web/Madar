@@ -58,6 +58,9 @@ const SCREEN: usize = 4;
 const SCREEN_MS: u32 = 1000;
 /// `SC_MONITORPOWER`: off.
 const POWER_OFF: isize = 2;
+/// Back or Forward held this long opens the wheel; a shorter tap stays the button's own click.
+const HOLD: usize = 5;
+const HOLD_MS: u32 = 200;
 const ANIMATION_MS: f32 = 120.0;
 /// Pointer travel, in logical pixels, that turns a press into a drag.
 const DRAG: f32 = 20.0;
@@ -113,6 +116,8 @@ struct App {
     /// Where the summon button went down, while it is held.
     summon: Option<POINT>,
     dragged: bool,
+    /// Back or Forward is down and the wheel waits for a hold or a drag.
+    waiting: bool,
     message: Option<String>,
     animation: Option<Instant>,
     /// Result of the action running on a worker thread.
@@ -777,10 +782,32 @@ impl App {
     fn summon_down(&mut self, p: POINT) {
         if self.visible {
             self.close();
+            return;
+        }
+        self.summon = Some(p);
+        self.dragged = false;
+        if self.button() == Mouse::CtrlMiddle {
+            self.open_held();
         } else {
-            self.open(true);
-            self.summon = Some(p);
-            self.dragged = false;
+            self.waiting = true;
+            unsafe { SetTimer(Some(self.hwnd), HOLD, HOLD_MS, None) };
+        }
+    }
+
+    /// Opens the wheel where the summon button went down, keeping the press.
+    fn open_held(&mut self) {
+        self.stop_waiting();
+        let (Some(start), dragged) = (self.summon, self.dragged) else {
+            return;
+        };
+        self.open_at(start, true);
+        self.summon = Some(start);
+        self.dragged = dragged;
+    }
+
+    fn stop_waiting(&mut self) {
+        if std::mem::take(&mut self.waiting) {
+            let _ = unsafe { KillTimer(Some(self.hwnd), HOLD) };
         }
     }
 
@@ -799,6 +826,9 @@ impl App {
         let Some(start) = self.summon else { return };
         let (dx, dy) = ((p.x - start.x) as f32, (p.y - start.y) as f32);
         self.dragged |= dx.hypot(dy) > self.drag;
+        if self.dragged && self.waiting {
+            self.open_held();
+        }
         if self.dragged {
             self.set_hot(self.drag_hit(p));
         }
@@ -806,6 +836,12 @@ impl App {
 
     fn summon_up(&mut self, p: POINT) {
         self.summon_move(p);
+        if self.waiting {
+            // A tap: the window under the pointer gets the click it would have had.
+            self.stop_waiting();
+            self.summon = None;
+            trigger::click(self.button());
+        }
         if self.summon.take().is_some() && self.dragged {
             // Letting go in the middle only ends the drag.
             if let Hit::Slot(i) = self.drag_hit(p) {
@@ -1146,6 +1182,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         WM_TIMER => with_app(|a| {
             let running = |s: Instant| s.elapsed().as_secs_f32() * 1000.0 < ANIMATION_MS;
+            if w.0 == HOLD {
+                // Paused meanwhile: the hook stopped and no release will come.
+                if a.button() == Mouse::None {
+                    a.stop_waiting();
+                    a.summon = None;
+                } else {
+                    a.open_held();
+                }
+                return;
+            }
             if w.0 == DEVICES {
                 if a.visible && a.page == Page::Sound {
                     a.sound(Order::Read);
@@ -1257,6 +1303,7 @@ fn start(config: Config, unreadable: bool) -> windows::core::Result<()> {
         menu: false,
         summon: None,
         dragged: false,
+        waiting: false,
         message: None,
         animation: None,
         running: None,
