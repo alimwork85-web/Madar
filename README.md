@@ -25,6 +25,10 @@ A `.sha256` file next to it holds its checksum.
 
 The interface is in English.
 
+The first start shows Welcome to Madar: your default browser, File Explorer, Terminal, Notepad, Calculator and
+Snipping Tool, those you have, each with a box; the first three are checked. Add puts the checked ones on the Apps page,
+Skip leaves the wheel empty. Either way it is asked only once.
+
 <h2><img src="assets/titles/opening.svg" alt="Opening the wheel"></h2>
 
 - Press Ctrl+Space. This is the default; Settings can change it.

@@ -934,6 +934,29 @@ fn settings_path() -> PathBuf {
     dir.join("config.json")
 }
 
+/// The first start offers programs, so that the wheel does not open empty.
+fn welcome() {
+    let old = current_config();
+    let chosen = settings::welcome::ask(&old.theme, &old.hotkey).unwrap_or_default();
+    let mut new = old.clone();
+    new.apps = (chosen.into_iter())
+        .map(|e| config::App {
+            label: e.name,
+            path: e.path,
+            args: String::new(),
+        })
+        .collect();
+    // Saved also when nothing was chosen, so that this is asked only once.
+    let result = if new == old {
+        config::save(&settings_path(), &old).map_err(|e| format!("Could not save: {e}"))
+    } else {
+        apply_config(new).map_err(|p| p.text)
+    };
+    if let Err(e) = result {
+        warn(&e);
+    }
+}
+
 fn warn(text: &str) {
     unsafe {
         MessageBoxW(
@@ -1440,6 +1463,7 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let mut problems = Vec::new();
+    let fresh = !settings_path().exists();
     let config = config::load(&settings_path()).unwrap_or_else(|e| {
         problems.push(format!(
             "Settings could not be read, so defaults are in use.\n{e}"
@@ -1454,6 +1478,9 @@ fn main() {
     let _ = autostart::repair();
     if !problems.is_empty() {
         warn(&problems.join("\n\n"));
+    }
+    if fresh {
+        welcome();
     }
     unsafe {
         let mut msg = MSG::default();

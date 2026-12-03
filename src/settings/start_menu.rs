@@ -103,7 +103,7 @@ fn parse(bytes: &[u8]) -> Vec<Entry> {
     out
 }
 
-fn entries() -> Vec<Entry> {
+pub(super) fn entries() -> Vec<Entry> {
     let listed = std::env::current_exe().and_then(|exe| {
         Command::new(exe)
             .arg(CHILD)

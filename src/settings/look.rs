@@ -331,13 +331,20 @@ fn item(d: &DRAWITEMSTRUCT, p: Palette) {
     let h = d.hwndItem;
     let combo = d.CtlType == ODT_COMBOBOX;
     let closed = combo && d.itemState.0 & ODS_COMBOBOXEDIT.0 != 0;
-    let chosen = d.itemState.0 & ODS_SELECTED.0 != 0 && !closed;
-    let (back, ink) = if chosen {
+    let selected = d.itemState.0 & ODS_SELECTED.0 != 0 && !closed;
+    // A multiple-selection list is a checklist: a box per row, no highlight.
+    let style = unsafe { GetWindowLongW(h, GWL_STYLE) } as u32;
+    let check = !combo && style & LBS_MULTIPLESEL as u32 != 0;
+    let (back, ink) = if selected && !check {
         (p.accent, p.on_accent)
     } else {
         (p.slot, p.text)
     };
-    fill(d.hDC, &d.rcItem, back);
+    if check && d.itemState.0 & ODS_FOCUS.0 != 0 {
+        frame(d.hDC, &d.rcItem, 1, p.accent, back);
+    } else {
+        fill(d.hDC, &d.rcItem, back);
+    }
     if d.itemID != u32::MAX {
         let get = if combo { CB_GETLBTEXT } else { LB_GETTEXT };
         let len = if combo {
@@ -345,20 +352,33 @@ fn item(d: &DRAWITEMSTRUCT, p: Palette) {
         } else {
             LB_GETTEXTLEN
         };
-        row(h, d.hDC, d.itemID as usize, (get, len), &d.rcItem, ink);
+        let mark = check.then_some(selected);
+        row(h, d.hDC, d.itemID as usize, (get, len), &d.rcItem, ink, mark);
     }
     if closed {
         let _ = unsafe { InvalidateRect(Some(h), None, false) };
     }
 }
 
-fn row(h: HWND, dc: HDC, index: usize, (get, len): (u32, u32), rc: &RECT, ink: u32) {
+/// `mark` is a checklist row's state: checked or not.
+fn row(
+    h: HWND,
+    dc: HDC,
+    index: usize,
+    (get, len): (u32, u32),
+    rc: &RECT,
+    ink: u32,
+    mark: Option<bool>,
+) {
     let Ok(len) = usize::try_from(send(h, len, index, 0)) else {
         return;
     };
     let mut buf = vec![0u16; len + 1];
     let got = send(h, get, index, buf.as_mut_ptr() as isize).max(0) as usize;
-    let name = String::from_utf16_lossy(&buf[..got.min(len)]);
+    let mut name = String::from_utf16_lossy(&buf[..got.min(len)]);
+    if let Some(on) = mark {
+        name.insert_str(0, if on { "\u{2611}  " } else { "\u{2610}  " });
+    }
     let mut room = *rc;
     room.left += px(4, dpi_of(h));
     text(h, dc, &name, &room, ink, DT_NOPREFIX);
@@ -495,7 +515,7 @@ fn combo(h: HWND, dc: HDC) {
             ..rc
         };
         let text = (CB_GETLBTEXT, CB_GETLBTEXTLEN);
-        row(h, dc, i, text, &room, p.text);
+        row(h, dc, i, text, &room, p.text, None);
     }
 }
 

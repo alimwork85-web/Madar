@@ -7,6 +7,7 @@
 pub mod browse;
 mod look;
 pub mod start_menu;
+pub mod welcome;
 
 use crate::actions;
 use crate::config::{self, App, Config, Mouse, Site, Size, THEMES};
