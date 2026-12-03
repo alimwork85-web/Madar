@@ -409,7 +409,8 @@ mod tests {
 
     #[test]
     fn every_command_has_a_row() {
-        for data in [1, 2, 3, 4, RESUME, THEMES_MENU, 7, 8, 9] {
+        let extra = [UPDATES as usize, REFRESH as usize];
+        for data in [1, 2, 3, 4, RESUME, THEMES_MENU, 7, 8, 9].into_iter().chain(extra) {
             let (text, glyph) = row(data);
             assert!(text.contains('&') && glyph != ' ', "{data}");
         }

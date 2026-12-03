@@ -138,23 +138,25 @@ pub fn child(urls: impl Iterator<Item = String>) {
     let _ = fs::create_dir_all(dir());
     for url in urls {
         let Some(h) = host(&url) else { continue };
-        let saved = candidates(&url)
-            .iter()
-            .take(TRIES)
-            .any(|icon| save(icon, &h).is_some());
-        if !saved {
+        let (list, reached) = candidates(&url);
+        let saved = list.iter().take(TRIES).any(|icon| save(icon, &h).is_some());
+        // A site that did not answer (offline, down) is tried again next start.
+        if !saved && reached {
             let _ = fs::write(none(&h), b"");
         }
     }
 }
 
 /// Icon addresses to try, best first: those the page declares, then `/favicon.ico`.
-fn candidates(url: &str) -> Vec<String> {
+/// Also whether the page answered at all.
+fn candidates(url: &str) -> (Vec<String>, bool) {
     let page = match url.strip_prefix("http://") {
         Some(rest) => format!("https://{rest}"),
         None => url.to_string(),
     };
-    let (body, at) = get(&page, false).unwrap_or((Vec::new(), page));
+    let answer = get(&page, false);
+    let reached = answer.is_some();
+    let (body, at) = answer.unwrap_or((Vec::new(), page));
     let html = String::from_utf8_lossy(&body);
     let mut list: Vec<String> = (links(&html).iter())
         .filter_map(|href| resolve(&at, href))
@@ -162,7 +164,7 @@ fn candidates(url: &str) -> Vec<String> {
     list.extend(resolve(&at, "/favicon.ico"));
     let mut seen = HashSet::new();
     list.retain(|u| seen.insert(u.clone()));
-    list
+    (list, reached)
 }
 
 /// The `href`s of a page's icon links, `apple-touch-icon` (180 px) first.
@@ -365,7 +367,9 @@ fn fit(
         let (frame, w, h) = best?;
         let long = w.max(h);
         let side = if grow { side } else { side.min(long) };
-        let (nw, nh) = ((w * side / long).max(1), (h * side / long).max(1));
+        // u64: a header can declare sizes whose product overflows u32.
+        let scale = |n: u32| ((n as u64 * side as u64 / long as u64) as u32).max(1);
+        let (nw, nh) = (scale(w), scale(h));
         let scaler = f.CreateBitmapScaler().ok()?;
         scaler
             .Initialize(&frame, nw, nh, WICBitmapInterpolationModeHighQualityCubic)
