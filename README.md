@@ -19,7 +19,7 @@ Developer: Ali Alhumedi.
 
 <h2><img src="assets/titles/download.svg" alt="Download"></h2>
 
-Take `Madar-v0.3.0-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
+Take `Madar-v0.4.0-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
 There is no installer. The EXE is not signed, so SmartScreen may warn: More info, then Run anyway.
 A `.sha256` file next to it holds its checksum.
 
@@ -86,8 +86,9 @@ Madar fetches it once, when the site is added or its address moves to another ho
 Opening the wheel never touches the network. Only https is used, a page or image over 1 MB is not read, and each request gives up after 5 s.
 The download is decoded in a short child process and only a 128 px PNG is kept, in `icons` next to the settings file,
 named after the host (`youtube.com.png`), so sites on one host share it. Icons that no site uses any more are deleted.
-A site without an icon, offline or on an internal network, shows the first letter of its name on a disc; Madar does not try it
-again by itself. Refresh icon in the site's menu tries again.
+Until it has an icon, a site shows the first letter of its name on a disc. A site that did not answer (offline, or on an
+internal network) is tried again at the next start; one that answered without an icon is not. Refresh icon in the site's menu
+tries again.
 
 <h2><img src="assets/titles/system.svg" alt="System"></h2>
 
