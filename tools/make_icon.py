@@ -1,7 +1,11 @@
-"""Draws assets/madar.svg and assets/madar.ico. Run: python tools/make_icon.py"""
+"""Draws assets/madar.svg and assets/madar.ico. Run: python tools/make_icon.py
+
+The 256 size comes from assets/madar-512.png, the 3D render; the smaller sizes stay flat.
+To refresh the 3D render first: blender.exe -b --factory-startup -P assets/blender/icon.py
+"""
 import math
 from pathlib import Path
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 OUT = Path(__file__).resolve().parent.parent / "assets"
 SIZES = [16, 20, 24, 32, 48, 64, 128, 256]
@@ -32,6 +36,17 @@ def draw(size):
     return im.resize((size, size), Image.Resampling.LANCZOS)
 
 
+def shadowed(layer, size):
+    """Blender's top-down render, shrunk a little to leave room for a soft drop shadow below it."""
+    icon = layer.resize((round(size * 0.88),) * 2, Image.Resampling.LANCZOS)
+    x, y = (size - icon.width) // 2, round(size * 0.04)
+    shadow = Image.new("RGBA", (size, size), (8, 16, 60, 0))
+    shadow.paste((8, 16, 60, 255), (x, y + round(size * 0.035)), icon.getchannel("A").point(lambda a: a * 0.45))
+    out = shadow.filter(ImageFilter.GaussianBlur(size * 0.025))
+    out.alpha_composite(icon, (x, y))
+    return out
+
+
 def svg():
     (ax, ay), (bx, by) = edge(START, RAISED), edge(START + STEP, RAISED)
     spokes = "".join("M32 32L%.2f %.2f" % edge(START + k * STEP, 30) for k in range(N))
@@ -44,6 +59,10 @@ def svg():
 if __name__ == "__main__":
     (OUT / "madar.svg").write_text(svg(), encoding="utf-8")
     ims = [draw(n) for n in SIZES]
+    layer = OUT / "blender" / "icon-layer.png"
+    if layer.exists():
+        shadowed(Image.open(layer).convert("RGBA"), 512).save(OUT / "madar-512.png")
+    ims[-1] = Image.open(OUT / "madar-512.png").convert("RGBA").resize((256, 256), Image.Resampling.LANCZOS)
     ims[-1].save(OUT / "madar.ico", sizes=[(n, n) for n in SIZES], append_images=ims[:-1])
     ico = Image.open(OUT / "madar.ico")
     assert ico.info["sizes"] == {(n, n) for n in SIZES}
