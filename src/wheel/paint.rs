@@ -133,6 +133,10 @@ pub fn palette(name: &str) -> Palette {
 pub struct Scene<'a> {
     pub slots: &'a [Slot],
     pub hot: Option<usize>,
+    /// Slot fading out of the highlight.
+    pub was_hot: Option<usize>,
+    /// 0 to 1, how far the highlight has moved to `hot`.
+    pub glow: f32,
     pub pressed: Option<usize>,
     /// False: icons alone, without names and digits.
     pub names: bool,
@@ -384,30 +388,45 @@ impl Painter {
             }
             let off = slot.target == Target::Disabled;
             let hot = s.hot == Some(i);
-            let (fill, ink) = match (off, hot) {
-                (true, _) => (p.plate, &disabled),
-                (false, true) => (p.accent, &on_accent),
-                (false, false) => (p.slot, &text),
+            let level = if hot {
+                s.glow
+            } else if s.was_hot == Some(i) {
+                1.0 - s.glow
+            } else {
+                0.0
+            };
+            let (fill, ink) = if off {
+                (p.plate, disabled.clone())
+            } else {
+                (
+                    mix(p.accent, p.slot, level),
+                    brush(mix(p.on_accent, p.text, level))?,
+                )
             };
             unsafe {
                 let shape = self.slot_shape(i, n, 0.0)?;
-                if off || hot {
+                if off {
                     rt.FillGeometry(&shape, &brush(fill)?, None);
                 } else {
                     rt.FillGeometry(&shape, &normal, None);
+                    if level > 0.0 {
+                        let hot_brush = brush(p.accent)?;
+                        hot_brush.SetOpacity(level);
+                        rt.FillGeometry(&shape, &hot_brush, None);
+                    }
                 }
                 // Keyboard users must still see where they are on a disabled slot.
                 if p.outline || (off && hot) {
-                    rt.DrawGeometry(&self.slot_shape(i, n, 0.5)?, ink, 1.0, None);
+                    rt.DrawGeometry(&self.slot_shape(i, n, 0.5)?, &ink, 1.0, None);
                 }
                 if s.pressed == Some(i) && !off {
                     rt.DrawGeometry(&self.slot_shape(i, n, 4.0)?, &on_accent, 2.0, None);
                 }
             }
             if s.names {
-                self.slot_text(rt, slot, i, n, ink, fill)?;
+                self.slot_text(rt, slot, i, n, &ink, fill)?;
             } else {
-                self.slot_icon(rt, slot, i, n, ink, fill)?;
+                self.slot_icon(rt, slot, i, n, &ink, fill)?;
             }
         }
         let hub = self.layout(s.hub, &self.label, 92.0, 70.0)?;
@@ -442,6 +461,10 @@ impl Painter {
         }
         if slot.letter {
             return self.letter(rt, slot.icon, (x, y), icons::ALONE, ink, fill);
+        }
+        if slot.target == Target::Do(Action::Headset) {
+            self.earbuds(rt, (x, y), icons::ALONE, ink);
+            return Ok(());
         }
         let glyph = slot.icon.encode_utf8(&mut [0; 4]).to_string();
         let icon = self.layout(&glyph, &self.big_icon, 40.0, 40.0)?;
@@ -483,6 +506,9 @@ impl Painter {
                     let at = (x, top + 12.0);
                     self.letter(rt, slot.icon, at, icons::WITH_NAME, ink, fill)?
                 }
+                None if slot.target == Target::Do(Action::Headset) => {
+                    self.earbuds(rt, (x, top + 12.0), icons::WITH_NAME, ink);
+                }
                 None => rt.DrawTextLayout(pt!(x - 15.0, top), &icon, ink, plain),
             }
             rt.DrawTextLayout(pt!(x + 15.0, top), &digit, ink, plain);
@@ -491,6 +517,49 @@ impl Painter {
             rt.DrawTextLayout(pt!(x - width / 2.0, label_top), &label, ink, plain);
         }
         Ok(())
+    }
+
+    /// Monochrome stem earbuds (Galaxy Buds4 Pro style), centered on `at`.
+    fn earbuds(
+        &self,
+        rt: &ID2D1DCRenderTarget,
+        (x, y): (f32, f32),
+        size: f32,
+        ink: &ID2D1SolidColorBrush,
+    ) {
+        let h = size * 0.45;
+        let sw = (size / 14.5).max(1.2);
+        let hw = sw * 0.58;
+        unsafe {
+            for side in [-1.0_f32, 1.0_f32] {
+                let head = D2D1_ELLIPSE {
+                    point: pt!(x + side * 0.50 * h, y - 0.44 * h),
+                    radiusX: 0.34 * h,
+                    radiusY: 0.30 * h,
+                };
+                rt.DrawEllipse(&head, ink, sw, None);
+
+                let tip = D2D1_ELLIPSE {
+                    point: pt!(x + side * 0.22 * h, y - 0.44 * h),
+                    radiusX: 0.10 * h,
+                    radiusY: 0.15 * h,
+                };
+                rt.FillEllipse(&tip, ink);
+
+                let sx = x + side * 0.76 * h;
+                let stem = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: sx - hw,
+                        top: y - 0.40 * h,
+                        right: sx + hw,
+                        bottom: y + 0.84 * h,
+                    },
+                    radiusX: hw,
+                    radiusY: hw,
+                };
+                rt.FillRoundedRectangle(&stem, ink);
+            }
+        }
     }
 
     /// A letter on a disc of the text color, centered on `at`.

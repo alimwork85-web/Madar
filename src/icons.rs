@@ -4,7 +4,7 @@
 //! process (`madar --icons`) reads them and sends the pixels back.
 
 use crate::actions;
-use crate::config::Config;
+use crate::config::{Config, SystemItem};
 use crate::favicon;
 use crate::wheel::paint::{contrast_of, luminance};
 use std::collections::HashMap;
@@ -121,7 +121,11 @@ impl Icons {
     pub fn request(&mut self, c: &Config, scale: f32) {
         self.collect();
         let sites: Vec<String> = c.sites.iter().filter_map(|s| favicon::saved(&s.url)).collect();
-        let apps = c.my_apps.iter().chain(&c.apps).chain(&c.tools);
+        let sys_apps = c.system.iter().filter_map(|item| match item {
+            SystemItem::App(a) => Some(a),
+            SystemItem::BuiltIn(_) => None,
+        });
+        let apps = c.my_apps.iter().chain(&c.apps).chain(&c.tools).chain(sys_apps);
         let keys: Vec<&String> = apps.map(|a| &a.path).chain(&sites).collect();
         let size = if c.show_names { WITH_NAME } else { ALONE };
         let side = (size * scale).round() as u32;

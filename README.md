@@ -9,7 +9,7 @@
 </p>
 
 Madar shows a wheel of eight places at the mouse pointer: your programs, your sites, a Google search of the copied text,
-system commands, and volume, brightness and Bluetooth. It is one EXE and needs no account. Its only network calls fetch the icons of your sites, from the sites themselves.
+system commands, and volume and Bluetooth. It is one EXE and needs no account. Its only network calls fetch the icons of your sites, from the sites themselves.
 
 Developer: Ali Alhumedi.
 
@@ -19,7 +19,7 @@ Developer: Ali Alhumedi.
 
 <h2><img src="assets/titles/download.svg" alt="Download"></h2>
 
-Take `Madar-v0.4.1-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
+Take `Madar-v0.5.0-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
 There is no installer. The EXE is not signed yet ([Code signing policy](#code-signing-policy)), so SmartScreen may warn: More info, then Run anyway.
 A `.sha256` file next to it holds its checksum.
 
@@ -45,21 +45,21 @@ Skip leaves the wheel empty. Either way it is asked only once.
 - Click a slot to open it. Click outside the wheel to close it.
 - Hold the summon button and drag, then release on a slot.
 - With Back or Forward, a quick flick needs no wheel at all: press, move toward a slot of the first page and let go
-  before resting. Google and Menu run at once; a folder such as Apps opens on its own page.
+  before resting. Google and Win Settings run at once; a folder such as Apps opens on its own page.
   Resting while the button is down shows the wheel with that slot highlighted. Letting go where you pressed does nothing.
 - A digit opens the slot with that number. The number pad works too.
-- Arrows, Tab and Shift+Tab move between slots. On the Sound & Light page Up and Down change the volume instead.
+- Arrows, Tab and Shift+Tab move between slots. On the Sound page Up and Down change the volume instead.
 - Enter opens the highlighted slot. With none highlighted it works like Backspace.
 - Backspace goes back from a folder, and closes the wheel at the top level.
-- Esc closes the wheel. Clicking the hub works like Backspace.
-- Right-click an item in My Apps, Apps, Tools or Sites for its menu: Edit, Replace from Start, Remove.
+- Esc goes back to the first page, and closes the wheel from there. Clicking the hub works like Backspace.
+- Right-click an item in My Apps, Apps, Tools, Sites, or a custom item in System for its menu: Edit, Replace from Start, Remove.
   Replace from Start puts another Start menu program in the same place and is not shown for sites.
   A site has Refresh icon instead, which fetches its icon again.
   Remove asks first and takes the item off the wheel only; the program and its files stay.
   Afterwards the wheel opens again on the same page, ready for the next item.
 
 The hub shows Close at the top level and Back inside a folder. A highlighted slot shows its name there.
-On the Sound & Light page the hub shows the level as well, under the slot's name.
+On the Sound page the hub shows the level as well, under the slot's name.
 
 <h2><img src="assets/titles/places.svg" alt="Places"></h2>
 
@@ -72,8 +72,8 @@ Every page has eight places. At the top level, clockwise from the top:
 | Sites | Your web links, up to 8 |
 | Google | Google, or the results for the copied text |
 | System | Run, Task Manager, Restart Explorer, Admin Terminal, Downloads, Shut down, Restart PC, Screen off |
-| Menu | Opens Settings in Windows |
-| Sound & Light | Volume, mute, Bluetooth, brightness and the output devices |
+| Win Settings | Opens Settings in Windows |
+| Sound | Volume, mute, Bluetooth, Play/Pause, headset connect and the output devices |
 | Tools | Your tools, up to 8 |
 
 While a list is not full, its next free place reads Add app or Add site and opens Settings at that list.
@@ -92,8 +92,9 @@ tries again.
 
 <h2><img src="assets/titles/system.svg" alt="System"></h2>
 
-System opens a page of its own. Clockwise from the top: Run, Task Manager, Restart Explorer, Admin Terminal,
-Downloads, Shut down, Restart PC, Screen off.
+System opens a page of its own. By default, clockwise from the top: Run, Task Manager, Restart Explorer, Admin Terminal,
+Downloads, Shut down, Restart PC, Screen off. You can customize System in Settings (remove, reorder, add custom programs or commands,
+restore defaults, or add back any built-in action).
 
 Restart Explorer closes the folder windows, so it waits for a second press, 1 to 4 s after the first;
 presses closer together count as one. The hub asks for it: Folders will close. Press again.
@@ -109,30 +110,32 @@ the mouse or a key turns them on. Whether Windows then asks to sign in is a Wind
 <h2><img src="assets/titles/google.svg" alt="Google"></h2>
 
 One press opens the results for the copied text in the default browser, or Google itself when there is none.
+Copied text that is an http/https address, or the path of an existing folder on a drive, opens as it is instead of being searched.
 The copied text goes to Google through the browser; Madar itself never sends it.
 
 Text counts as none when the program that copied it excludes it from others, when it is longer than 300 characters,
 when it was copied more than 2 minutes ago, or when it was copied before Madar started. The clipboard is read and never changed.
 
-<h2><img src="assets/titles/sound.svg" alt="Sound &amp; Light"></h2>
+<h2><img src="assets/titles/sound.svg" alt="Sound"></h2>
 
-Sound & Light opens a page of its own. Clockwise from the top: Volume up, Mute (Unmute while muted), Volume down,
-Bluetooth, Brightness up, Brightness down, then the output devices by name, the one in use with a check mark.
+Sound opens a page of its own. Clockwise from the top: Volume up, Mute (Unmute while muted), Volume down,
+Bluetooth, Play/Pause, Connect (your paired Bluetooth headset by name), then the output devices by name, the one in use with a check mark.
 Only connected devices are listed. The devices and the volume are read again every second while the page shows.
 A Bluetooth device that is paired but not connected is not listed. With more than 2 devices the page shows the one in use, then More, which opens the sound page of Windows Settings.
 
 A press on Volume up or Volume down goes to the next of 0, 5, 10, 20, 30 up to 100%.
-The mouse wheel changes the volume by 2% a notch anywhere on the page but over the brightness places,
-and over the Sound & Light slot at the top level. Up and Down change the volume by 2%. On the page Left, Right, Tab and Shift+Tab move between slots.
+The mouse wheel changes the volume by 2% a notch anywhere on the page,
+and over the Sound slot at the top level. Up and Down change the volume by 2%. On the page Left, Right, Tab and Shift+Tab move between slots.
 The wheel stays open after a change. Raising the volume unmutes.
+A middle click on Sound at the top level sends Play/Pause without opening the page.
 
 The hub shows the level as a percentage, or Muted, or No output device, under the name of the highlighted slot. A highlighted device shows its name instead.
 
 Bluetooth: one press turns it on or off, the wheel stays open and the hub shows the state.
 With no radio, when refused, or with no change within 5 s it opens the Windows Bluetooth settings.
 
-Brightness is of the built-in screen. A press, or the mouse wheel over either place, changes it by 2%, never below 5%.
-The hub shows the level, or Brightness not available, and the wheel stays open. It is read when the page opens.
+Connect: auto-detects your paired Bluetooth headset and shows its name. One press turns Bluetooth on if it is off,
+connects the headset, and makes it the default output while the hub shows Turning on..., Connecting..., Connected or Failed.
 
 Choosing a device makes it the Windows default output. The default for calls is not changed.
 Windows documents no call for this, so Madar uses an undocumented one in a short child process, reads the default back,
@@ -149,7 +152,7 @@ The Settings window changes the shortcut, the mouse button, the theme, the size,
   The settings windows, the tray menu and the menu of an item take its colors too.
 - Size is how large the wheel is: Large (the default), Medium (85%) or Small (75%). The next opening uses it.
 - Show names off draws each slot as its icon alone, without label or digit. The digits still work.
-- One list shows at a time: My Apps, Apps, Tools or Sites.
+- One list shows at a time: My Apps, Apps, Tools, Sites or System.
 - Add asks for a name, a program path and optional arguments, or for a site a name, an http or https
   address and an optional browser. Browse picks the file; the Start menu button,
   for programs only, fills the path. Both fill an empty name, and so does the address of a site.
@@ -158,12 +161,14 @@ The Settings window changes the shortcut, the mouse button, the theme, the size,
 - Move to... opens a menu of the other two lists of programs, with a full one grayed.
   A program thus moves between My Apps, Apps and Tools.
 - Add from Start is off for Sites. Move to... is off for Sites and when both other lists are full.
+- On System, Move to... is replaced by Add system action (adds back any of the 8 built-ins) and Reset defaults.
+  Built-in actions can be removed or reordered, while custom items can also be edited.
 - Each list holds at most 8 items. Changes save at once; a failing control shows its error underneath.
 
 <h2><img src="assets/titles/file.svg" alt="The settings file"></h2>
 
-Settings live in `%APPDATA%\Madar\config.json`. A key that is missing keeps its default, so a file
-from an earlier version still loads.
+Settings live in `%APPDATA%\Madar\config.json`, or in `config.json` next to `madar.exe` when that file already exists (portable mode,
+with `icons` alongside it). A key that is missing keeps its default, so a file from an earlier version still loads.
 If the file cannot be read, Madar starts with defaults and shows a warning.
 The first change then asks before replacing it, and keeps a copy next to it.
 A save that fails leaves the previous file in place.

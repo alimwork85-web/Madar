@@ -10,7 +10,7 @@ pub mod start_menu;
 pub mod welcome;
 
 use crate::actions;
-use crate::config::{self, App, Config, Mouse, Site, Size, THEMES};
+use crate::config::{self, App, Config, Mouse, Site, Size, SystemAction, SystemItem, THEMES};
 use crate::wheel::{Action, Target};
 use std::cell::{Cell, RefCell};
 use std::mem::replace;
@@ -38,6 +38,7 @@ pub enum Field {
     Apps,
     Tools,
     Sites,
+    System,
 }
 
 impl Field {
@@ -50,7 +51,7 @@ impl Field {
             Self::Autostart => 4,
             Self::Names => 5,
             // One list is shown at a time.
-            Self::MyApps | Self::Apps | Self::Tools | Self::Sites => 6,
+            Self::MyApps | Self::Apps | Self::Tools | Self::Sites | Self::System => 6,
         }
     }
 }
@@ -83,7 +84,7 @@ const ROW: i32 = 36;
 const LABEL: i32 = 110;
 const CTL_H: i32 = 24;
 const COMBO_H: i32 = 200;
-const BTN_W: i32 = 112;
+const BTN_W: i32 = 128;
 const BTN_H: i32 = 28;
 const GAP: i32 = 4;
 const ERR_H: i32 = 20;
@@ -108,17 +109,19 @@ const ID_AUTOSTART: u16 = 103;
 const ID_NAMES: u16 = 104;
 const ID_SIZE: u16 = 105;
 const TAB_ID: u16 = 110;
-const TAB_TEXT: [&str; 4] = ["M&y Apps", "A&pps", "Too&ls", "S&ites"];
+const TAB_TEXT: [&str; 5] = ["M&y Apps", "A&pps", "Too&ls", "S&ites", "&System"];
 const ITEMS_ID: u16 = 120;
 const BUTTONS: u16 = 200;
-const BUTTON_TEXT: [&str; 7] = [
+const BUTTON_TEXT: [&str; 9] = [
     "&Add",
     "Add &from Start",
+    "Add system acti&on",
     "&Edit",
     "&Remove",
     "Move &up",
     "Move &down",
     "Move &to...",
+    "Rese&t defaults",
 ];
 const ID_BROWSE: u16 = 300;
 const ID_START: u16 = 301;
@@ -127,11 +130,13 @@ const SUBCLASS: usize = 1;
 
 const ADD: usize = 0;
 const START: usize = 1;
-const EDIT: usize = 2;
-const REMOVE: usize = 3;
-const UP: usize = 4;
-const DOWN: usize = 5;
-const MOVE: usize = 6;
+const SYS_ACTION: usize = 2;
+const EDIT: usize = 3;
+const REMOVE: usize = 4;
+const UP: usize = 5;
+const DOWN: usize = 6;
+const MOVE: usize = 7;
+const RESET: usize = 8;
 
 /// Combo order from DESIGN.md, which is also `Mouse` order.
 const MOUSE_ITEMS: [Mouse; 4] = [Mouse::None, Mouse::Back, Mouse::Forward, Mouse::CtrlMiddle];
@@ -173,9 +178,9 @@ struct Widgets {
     size: HWND,
     autostart: HWND,
     names: HWND,
-    tabs: [HWND; 4],
+    tabs: [HWND; 5],
     items: HWND,
-    buttons: [HWND; 7],
+    buttons: [HWND; 9],
     label: [HWND; 5],
     error: [HWND; 7],
 }
@@ -693,7 +698,7 @@ fn setup(hwnd: HWND) -> bool {
     let (big, small, owned) = load_icons();
 
     let w = unsafe { build_controls(hwnd) };
-    if w.all().len() != 30 {
+    if w.all().len() != 33 {
         free(w, font, big, small, owned);
         return false;
     }
@@ -954,7 +959,7 @@ fn command(id: u16, code: u16) {
         id if code == BN_CLICKED as u16 => {
             if let Some(&list) = LISTS.get(id.wrapping_sub(TAB_ID) as usize) {
                 show_list(list);
-            } else if (BUTTONS..BUTTONS + 7).contains(&id) {
+            } else if (BUTTONS..BUTTONS + BUTTON_TEXT.len() as u16).contains(&id) {
                 item((id - BUTTONS) as usize);
             }
         }
@@ -1153,11 +1158,22 @@ fn repaint(hwnd: HWND) {
     let _ = unsafe { RedrawWindow(Some(hwnd), None, None, flags) };
 }
 
+fn button_visible(list: List, index: usize) -> bool {
+    match index {
+        SYS_ACTION | RESET => list == List::System,
+        MOVE => list != List::System,
+        _ => true,
+    }
+}
+
 /// The client height in which every button shows.
 fn needed(s: &State) -> i32 {
     let g = Geometry::new(s.dpi);
     let errors = s.errors[..6].iter().flatten().count() as i32;
-    let buttons = s.w.buttons.len() as i32 * (g.btn_h + g.gap) - g.gap;
+    let count = (0..s.w.buttons.len())
+        .filter(|&i| button_visible(s.list, i))
+        .count() as i32;
+    let buttons = count * (g.btn_h + g.gap) - g.gap;
     2 * g.margin + 7 * g.row + errors * g.err + buttons
 }
 
@@ -1205,7 +1221,8 @@ fn arrange(s: &State, width: i32, height: i32) -> Vec<(HWND, i32, i32, i32, i32)
     }
 
     out.push((s.w.label[4], xl, y, g.label, g.btn_h));
-    let tab_w = (cw - 3 * g.gap) / 4;
+    let n_tabs = s.w.tabs.len() as i32;
+    let tab_w = (cw - (n_tabs - 1) * g.gap) / n_tabs;
     for (i, tab) in s.w.tabs.into_iter().enumerate() {
         out.push((tab, xc + i as i32 * (tab_w + g.gap), y, tab_w, g.btn_h));
     }
@@ -1217,9 +1234,13 @@ fn arrange(s: &State, width: i32, height: i32) -> Vec<(HWND, i32, i32, i32, i32)
     let lw = (bx - g.gap - xc).max(px(40, s.dpi));
     let list_h = (height - g.margin - y - err_h).max(px(40, s.dpi));
     out.push((s.w.items, xc, y, lw, list_h));
+    let mut row = 0;
     for (i, button) in s.w.buttons.into_iter().enumerate() {
-        let by = y + i as i32 * (g.btn_h + g.gap);
-        out.push((button, bx, by, g.btn_w, g.btn_h));
+        if button_visible(s.list, i) {
+            let by = y + row * (g.btn_h + g.gap);
+            out.push((button, bx, by, g.btn_w, g.btn_h));
+            row += 1;
+        }
     }
     out.push((
         s.w.error[6],
@@ -1237,11 +1258,14 @@ fn update_buttons() {
     };
     let c = (host.get)();
     let on = enabled(list, &c, list_sel(w.items));
-    for (button, enabled) in w.buttons.into_iter().zip(on) {
+    for (i, (button, allowed)) in w.buttons.into_iter().zip(on).enumerate() {
+        let vis = button_visible(list, i);
+        let active = vis && allowed;
         unsafe {
-            let _ = EnableWindow(button, enabled);
+            let _ = ShowWindow(button, if vis { SW_SHOW } else { SW_HIDE });
+            let _ = EnableWindow(button, active);
             // Focus must never sit on a control that cannot act.
-            if !enabled && GetFocus() == button {
+            if !active && GetFocus() == button {
                 let _ = SetFocus(Some(w.items));
             }
         }
@@ -1249,17 +1273,23 @@ fn update_buttons() {
 }
 
 /// Which buttons can act, in button order.
-fn enabled(list: List, c: &Config, sel: Option<usize>) -> [bool; 7] {
+fn enabled(list: List, c: &Config, sel: Option<usize>) -> [bool; 9] {
     let len = list.len(c);
     let room = len < MAX_ITEMS;
+    let sys_missing = list == List::System
+        && SystemAction::ALL
+            .iter()
+            .any(|a| !c.system.contains(&SystemItem::BuiltIn(*a)));
     [
         room,
         room && list != List::Sites,
-        sel.is_some(),
+        room && sys_missing,
+        sel.is_some_and(|i| list.editable(c, i)),
         sel.is_some(),
         up_index(sel).is_some(),
         down_index(sel, len).is_some(),
         sel.is_some() && list.others().any(|o| o.len(c) < MAX_ITEMS),
+        list == List::System && c.system != config::default_system(),
     ]
 }
 
@@ -1379,6 +1409,18 @@ fn item(action: usize) {
             }
         }
         START => add_from_start(owner, host, list),
+        SYS_ACTION => {
+            if let Some(chosen) = pick_system_action(owner, w.buttons[SYS_ACTION], &c)
+                && with_state(|s| s.list) == Some(List::System)
+            {
+                let end = List::System.len(&(host.get)());
+                if end < MAX_ITEMS {
+                    apply(Field::System, Some(end), |c| {
+                        c.system.push(SystemItem::BuiltIn(chosen));
+                    });
+                }
+            }
+        }
         EDIT => {
             let Some(index) = sel else { return };
             let texts = list.texts(&c, index);
@@ -1425,11 +1467,50 @@ fn item(action: usize) {
                 });
             }
         }
+        RESET => {
+            let style = MB_YESNO | MB_DEFBUTTON2;
+            if unsafe {
+                MessageBoxW(
+                    Some(owner),
+                    w!("Reset System to its default actions?"),
+                    w!("Madar"),
+                    style,
+                )
+            } == IDYES
+            {
+                apply(Field::System, None, |c| c.system = config::default_system());
+            }
+        }
         _ => {}
     }
     // These showed another window; focus returns to the list.
-    if matches!(action, ADD | EDIT | REMOVE) {
+    if matches!(action, ADD | EDIT | REMOVE | SYS_ACTION | RESET) {
         let _ = unsafe { SetFocus(Some(w.items)) };
+    }
+}
+
+/// The menu under Add system action. Actions already in the list are grayed.
+fn pick_system_action(owner: HWND, button: HWND, c: &Config) -> Option<SystemAction> {
+    let mut rc = RECT::default();
+    unsafe {
+        GetWindowRect(button, &mut rc).ok()?;
+        let menu = CreatePopupMenu().ok()?;
+        for (i, action) in SystemAction::ALL.into_iter().enumerate() {
+            let present = c.system.contains(&SystemItem::BuiltIn(action));
+            let state = if present { MF_GRAYED } else { MF_ENABLED };
+            let text = HSTRING::from(action.label());
+            let _ = AppendMenuW(menu, MF_STRING | state, i + 1, &text);
+        }
+        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL;
+        let near = TPMPARAMS {
+            cbSize: size_of::<TPMPARAMS>() as u32,
+            rcExclude: rc,
+        };
+        let id = TrackPopupMenuEx(menu, flags.0, rc.left, rc.bottom, owner, Some(&near));
+        let _ = DestroyMenu(menu);
+        SystemAction::ALL
+            .get((id.0 as usize).wrapping_sub(1))
+            .copied()
     }
 }
 
@@ -1488,9 +1569,16 @@ pub enum List {
     Apps,
     Tools,
     Sites,
+    System,
 }
 
-pub const LISTS: [List; 4] = [List::MyApps, List::Apps, List::Tools, List::Sites];
+pub const LISTS: [List; 5] = [
+    List::MyApps,
+    List::Apps,
+    List::Tools,
+    List::Sites,
+    List::System,
+];
 
 impl List {
     /// The item behind a slot of the wheel.
@@ -1499,6 +1587,7 @@ impl List {
             Target::Do(Action::MyApp(i)) => Some((Self::MyApps, i)),
             Target::Do(Action::App(i)) => Some((Self::Apps, i)),
             Target::Do(Action::Tool(i)) => Some((Self::Tools, i)),
+            Target::Do(Action::SystemApp(i)) => Some((Self::System, i)),
             Target::Do(Action::Site(i)) => Some((Self::Sites, i)),
             _ => None,
         }
@@ -1510,6 +1599,7 @@ impl List {
             Self::Apps => Field::Apps,
             Self::Tools => Field::Tools,
             Self::Sites => Field::Sites,
+            Self::System => Field::System,
         }
     }
 
@@ -1520,6 +1610,7 @@ impl List {
             Self::Apps => names(&c.apps),
             Self::Tools => names(&c.tools),
             Self::Sites => c.sites.iter().map(|s| s.label.clone()).collect(),
+            Self::System => c.system.iter().map(|i| i.label().to_string()).collect(),
         }
     }
 
@@ -1529,6 +1620,14 @@ impl List {
             Self::Apps => c.apps.len(),
             Self::Tools => c.tools.len(),
             Self::Sites => c.sites.len(),
+            Self::System => c.system.len(),
+        }
+    }
+
+    fn editable(self, c: &Config, index: usize) -> bool {
+        match self {
+            Self::System => matches!(c.system.get(index), Some(SystemItem::App(_))),
+            _ => index < self.len(c),
         }
     }
 
@@ -1539,6 +1638,10 @@ impl List {
             Self::MyApps => c.my_apps.get(index).map(of),
             Self::Apps => c.apps.get(index).map(of),
             Self::Tools => c.tools.get(index).map(of),
+            Self::System => match c.system.get(index) {
+                Some(SystemItem::App(a)) => Some(of(a)),
+                _ => None,
+            },
             Self::Sites => c.sites.get(index).map(|s| {
                 [
                     s.label.clone(),
@@ -1561,6 +1664,7 @@ impl List {
             (Self::MyApps, Made::App(a)) => set(&mut c.my_apps, index, a),
             (Self::Apps, Made::App(a)) => set(&mut c.apps, index, a),
             (Self::Tools, Made::App(a)) => set(&mut c.tools, index, a),
+            (Self::System, Made::App(a)) => set(&mut c.system, index, SystemItem::App(a)),
             (Self::Sites, Made::Site(s)) => set(&mut c.sites, index, s),
             // The Add window makes the kind its list holds.
             _ => {}
@@ -1569,11 +1673,15 @@ impl List {
 
     fn take(self, c: &mut Config, index: usize) -> Option<Made> {
         (index < self.len(c)).then(|| match self {
-            Self::MyApps => Made::App(c.my_apps.remove(index)),
-            Self::Apps => Made::App(c.apps.remove(index)),
-            Self::Tools => Made::App(c.tools.remove(index)),
-            Self::Sites => Made::Site(c.sites.remove(index)),
-        })
+            Self::MyApps => Some(Made::App(c.my_apps.remove(index))),
+            Self::Apps => Some(Made::App(c.apps.remove(index))),
+            Self::Tools => Some(Made::App(c.tools.remove(index))),
+            Self::System => match c.system.remove(index) {
+                SystemItem::App(a) => Some(Made::App(a)),
+                SystemItem::BuiltIn(_) => None,
+            },
+            Self::Sites => Some(Made::Site(c.sites.remove(index))),
+        })?
     }
 
     fn swap(self, c: &mut Config, a: usize, b: usize) {
@@ -1582,6 +1690,7 @@ impl List {
                 Self::MyApps => c.my_apps.swap(a, b),
                 Self::Apps => c.apps.swap(a, b),
                 Self::Tools => c.tools.swap(a, b),
+                Self::System => c.system.swap(a, b),
                 Self::Sites => c.sites.swap(a, b),
             }
         }
@@ -1589,7 +1698,11 @@ impl List {
 
     /// Where Move to can send an item: the other lists of programs.
     fn others(self) -> impl Iterator<Item = Self> {
-        (LISTS.into_iter()).filter(move |&l| self != Self::Sites && l != Self::Sites && l != self)
+        (LISTS.into_iter()).filter(move |&l| {
+            !matches!(self, Self::Sites | Self::System)
+                && !matches!(l, Self::Sites | Self::System)
+                && l != self
+        })
     }
 
     fn title(self, editing: bool) -> &'static str {
@@ -2221,7 +2334,7 @@ fn form_ok() {
     // A second OK must not leave the previous round's errors on screen.
     with_form(|f| f.errors = Default::default());
     let checked = match list {
-        List::MyApps | List::Apps | List::Tools => {
+        List::MyApps | List::Apps | List::Tools | List::System => {
             check_app(&texts[0], &texts[1], &texts[2]).map(Made::App)
         }
         List::Sites => check_site(&texts[0], &texts[1], &texts[2]).map(Made::Site),
@@ -2916,9 +3029,9 @@ mod tests {
         assert_eq!(rect(&plan, handle(5)).1, 196);
         // The switch, then the list takes the rest.
         assert_eq!(rect(&plan, handle(20)).1, 232);
-        assert_eq!(rect(&plan, handle(6)), (126, 268, 222, 276));
+        assert_eq!(rect(&plan, handle(6)), (126, 268, 206, 276));
         let end = |plan: &Vec<_>, h| rect(plan, h).1 + rect(plan, h).3;
-        assert!(end(&plan, handle(16)) <= 560 - 16);
+        assert!(end(&plan, handle(17)) <= 560 - 16);
         // Extra height goes to the list, extra width to the right column.
         let tall = arrange(&s, 600, 600);
         assert_eq!(rect(&tall, handle(6)).3, 316);
@@ -2934,9 +3047,17 @@ mod tests {
         for s in [&s, &with_error] {
             let need = needed(s);
             let plan = arrange(s, 480, need);
-            assert_eq!(end(&plan, handle(16)), need - 16);
+            assert_eq!(end(&plan, handle(17)), need - 16);
             assert!(need <= 560 && end(&plan, handle(6)) <= need);
         }
+        // System shows 8 buttons (Add system action + Reset defaults, no Move to...).
+        let mut sys = dummy_state(Default::default());
+        sys.list = List::System;
+        let sys_need = needed(&sys);
+        let sys_plan = arrange(&sys, 480, sys_need);
+        assert!(sys_need <= 560);
+        assert_eq!(end(&sys_plan, handle(18)), sys_need - 16);
+        assert!(sys_plan.iter().all(|r| r.0 != handle(17)));
         let w = dummy_state(Default::default()).w;
         let key = |vk: VIRTUAL_KEY, h| scroll_key(vk.0 as u32, h, &w);
         assert_eq!(key(VK_NEXT, handle(10)), Some(SB_PAGEDOWN));
@@ -2946,7 +3067,7 @@ mod tests {
         let s = dummy_state(std::array::from_fn(|_| Some("x".into())));
         let need = needed(&s);
         let plan = arrange(&s, 480, need);
-        assert!(end(&plan, handle(16)) <= need);
+        assert!(end(&plan, handle(17)) <= need);
         assert!(end(&plan, handle(46)) <= need);
     }
 
@@ -2976,7 +3097,7 @@ mod tests {
             );
         }
         let folders = [Page::MyApps, Page::Apps, Page::Tools, Page::Sites];
-        for (page, list) in folders.into_iter().zip(LISTS) {
+        for (page, list) in folders.into_iter().zip([List::MyApps, List::Apps, List::Tools, List::Sites]) {
             let slots = slots(page, &c);
             assert_eq!(slots.len(), MAX_ITEMS);
             for (i, slot) in slots.iter().enumerate() {
@@ -2985,6 +3106,15 @@ mod tests {
                 assert_eq!(List::item(slot.target), item);
             }
         }
+        let mut custom = c;
+        custom.system = vec![
+            SystemItem::BuiltIn(SystemAction::Run),
+            SystemItem::App(app("custom")),
+        ];
+        let sys_slots = slots(Page::System, &custom);
+        assert_eq!(List::item(sys_slots[0].target), None);
+        assert_eq!(List::item(sys_slots[1].target), Some((List::System, 1)));
+        assert_eq!(List::item(sys_slots[2].target), None);
     }
 
     #[test]
@@ -2999,8 +3129,8 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(
-            enabled(List::MyApps, &c, None)[..4],
-            [true, true, false, false]
+            enabled(List::MyApps, &c, None)[..5],
+            [true, true, false, false, false]
         );
         assert!(enabled(List::MyApps, &c, Some(0))[MOVE]);
         let made = List::MyApps.take(&mut c, 0).unwrap();
@@ -3025,5 +3155,22 @@ mod tests {
         let to: Vec<_> = List::Tools.others().collect();
         assert_eq!(to, [List::MyApps, List::Apps]);
         assert_eq!(List::Sites.others().count(), 0);
+        assert_eq!(List::System.others().count(), 0);
+
+        // System list: built-ins cannot be edited or moved; custom apps can be edited;
+        // Add system action and Reset defaults track missing/modified items.
+        assert!(!enabled(List::System, &c, Some(0))[SYS_ACTION]);
+        assert!(!enabled(List::System, &c, Some(0))[EDIT]);
+        assert!(!enabled(List::System, &c, Some(0))[RESET]);
+        assert!(!enabled(List::System, &c, Some(0))[MOVE]);
+        assert!(List::System.take(&mut c, 0).is_none());
+        assert!(enabled(List::System, &c, Some(0))[SYS_ACTION]);
+        assert!(enabled(List::System, &c, Some(0))[RESET]);
+        List::System.put(&mut c, 7, Made::App(app("sys")));
+        assert!(enabled(List::System, &c, Some(7))[EDIT]);
+        assert!(!enabled(List::System, &c, Some(0))[EDIT]);
+        List::System.swap(&mut c, 0, 7);
+        assert!(enabled(List::System, &c, Some(0))[EDIT]);
+        assert!(List::System.take(&mut c, 0).is_some());
     }
 }

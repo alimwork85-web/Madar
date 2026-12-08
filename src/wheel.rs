@@ -3,7 +3,7 @@
 pub mod paint;
 
 use crate::audio::output::Device;
-use crate::config::Config;
+use crate::config::{Config, SystemAction, SystemItem};
 use crate::icons::Icon;
 use std::rc::Rc;
 use windows::Win32::Foundation::{POINT, RECT};
@@ -46,6 +46,7 @@ pub enum Action {
     MyApp(usize),
     App(usize),
     Tool(usize),
+    SystemApp(usize),
     Site(usize),
     /// The first free place of a folder.
     AddItems,
@@ -57,8 +58,8 @@ pub enum Action {
     SoundSettings,
     Bluetooth,
     BluetoothSettings,
-    BrightnessUp,
-    BrightnessDown,
+    PlayPause,
+    Headset,
     Google,
 }
 
@@ -103,6 +104,19 @@ fn site(label: &str, i: usize) -> Slot {
     }
 }
 
+fn system_action(a: SystemAction) -> Action {
+    match a {
+        SystemAction::Run => Action::Run,
+        SystemAction::TaskManager => Action::TaskManager,
+        SystemAction::RestartExplorer => Action::RestartExplorer,
+        SystemAction::Terminal => Action::Terminal,
+        SystemAction::Downloads => Action::Downloads,
+        SystemAction::ShutDown => Action::ShutDown,
+        SystemAction::RestartPc => Action::RestartPc,
+        SystemAction::ScreenOff => Action::ScreenOff,
+    }
+}
+
 pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
     use Action::*;
     use Target::*;
@@ -125,20 +139,19 @@ pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
             slot("Sites", '\u{E774}', Open(Page::Sites)),
             slot("Google", '\u{E721}', Do(Google)),
             slot("System", '\u{E770}', Open(Page::System)),
-            slot("Menu", '\u{E713}', Do(Settings)),
-            slot("Sound & Light", '\u{E767}', Open(Page::Sound)),
+            slot("Win Settings", '\u{E713}', Do(Settings)),
+            slot("Sound", '\u{E767}', Open(Page::Sound)),
             slot("Tools", '\u{EC7A}', Open(Page::Tools)),
         ],
-        Page::System => fill(vec![
-            slot("Run", '\u{E756}', Do(Run)),
-            slot("Task Manager", '\u{E9D9}', Do(TaskManager)),
-            slot("Restart Explorer", '\u{E72C}', Do(RestartExplorer)),
-            slot("Admin Terminal", '\u{E7EF}', Do(Terminal)),
-            slot("Downloads", '\u{E896}', Do(Downloads)),
-            slot("Shut down", '\u{E7E8}', Do(ShutDown)),
-            slot("Restart PC", '\u{E777}', Do(RestartPc)),
-            slot("Screen off", '\u{E7F4}', Do(ScreenOff)),
-        ]),
+        Page::System => folder(
+            (c.system.iter().enumerate())
+                .map(|(i, item)| match item {
+                    SystemItem::BuiltIn(a) => slot(a.label(), a.icon(), Do(system_action(*a))),
+                    SystemItem::App(a) => slot(&a.label, '\u{ECAA}', Do(SystemApp(i))),
+                })
+                .collect(),
+            "Add app",
+        ),
         Page::MyApps => folder(
             (c.my_apps.iter().enumerate())
                 .map(|(i, a)| slot(&a.label, '\u{ECAA}', Do(MyApp(i))))
@@ -168,8 +181,8 @@ pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
             slot("Mute", '\u{E74F}', Do(Mute)),
             slot("Volume down", '\u{E993}', Do(VolumeDown)),
             slot("Bluetooth", '\u{E702}', Do(Bluetooth)),
-            slot("Brightness up", '\u{E706}', Do(BrightnessUp)),
-            slot("Brightness down", '\u{EC8A}', Do(BrightnessDown)),
+            slot("Play/Pause", '\u{E768}', Do(PlayPause)),
+            slot("Connect", '\u{E7F6}', Do(Headset)),
         ]),
     }
 }
@@ -345,6 +358,19 @@ mod tests {
         assert_eq!(system[5].target, Target::Do(Action::ShutDown));
         assert_eq!(system[6].target, Target::Do(Action::RestartPc));
         assert_eq!(system[7].target, Target::Do(Action::ScreenOff));
+        c.system = vec![
+            SystemItem::BuiltIn(SystemAction::Run),
+            SystemItem::App(crate::config::App {
+                label: "Custom".into(),
+                path: "C:\\cmd.exe".into(),
+                args: String::new(),
+            }),
+        ];
+        let custom_sys = slots(Page::System, &c);
+        assert_eq!(custom_sys[0].target, Target::Do(Action::Run));
+        assert_eq!(custom_sys[1].target, Target::Do(Action::SystemApp(1)));
+        assert_eq!(custom_sys[2].target, Target::Do(Action::AddItems));
+        assert_eq!(custom_sys[3].target, Target::Empty);
         assert_eq!(slots(Page::Sound, &c).len(), 8);
         assert_eq!(
             slots(Page::Apps, &c)[0].target,
@@ -363,8 +389,8 @@ mod tests {
         );
         let sound = slots(Page::Sound, &c);
         assert_eq!(sound[3].target, Target::Do(Action::Bluetooth));
-        assert_eq!(sound[4].target, Target::Do(Action::BrightnessUp));
-        assert_eq!(sound[5].target, Target::Do(Action::BrightnessDown));
+        assert_eq!(sound[4].target, Target::Do(Action::PlayPause));
+        assert_eq!(sound[5].target, Target::Do(Action::Headset));
         let root = slots(Page::Root, &c);
         assert_eq!(root[3].target, Target::Do(Action::Google));
         assert_eq!(root[7].target, Target::Open(Page::Tools));

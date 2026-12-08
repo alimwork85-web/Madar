@@ -1,7 +1,7 @@
 //! Settings file (`config.json`): parse, validate, load and save.
 //!
 //! JSON shape: a single object with `hotkey`, `mouse`, `theme`, `size`, `autostart`,
-//! `show_names`, `my_apps`, `apps`, `tools` and `sites`. Unknown keys are ignored; missing keys take the default.
+//! `show_names`, `my_apps`, `apps`, `tools`, `sites` and `system`. Unknown keys are ignored; missing keys take the default.
 
 use serde_json::{Map, Value};
 use std::io::{Read, Write};
@@ -55,6 +55,106 @@ pub enum Size {
     Small,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemAction {
+    Run,
+    TaskManager,
+    RestartExplorer,
+    Terminal,
+    Downloads,
+    ShutDown,
+    RestartPc,
+    ScreenOff,
+}
+
+impl SystemAction {
+    pub const ALL: [Self; 8] = [
+        Self::Run,
+        Self::TaskManager,
+        Self::RestartExplorer,
+        Self::Terminal,
+        Self::Downloads,
+        Self::ShutDown,
+        Self::RestartPc,
+        Self::ScreenOff,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::TaskManager => "task_manager",
+            Self::RestartExplorer => "restart_explorer",
+            Self::Terminal => "admin_terminal",
+            Self::Downloads => "downloads",
+            Self::ShutDown => "shut_down",
+            Self::RestartPc => "restart_pc",
+            Self::ScreenOff => "screen_off",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "run" => Some(Self::Run),
+            "task_manager" => Some(Self::TaskManager),
+            "restart_explorer" => Some(Self::RestartExplorer),
+            "admin_terminal" => Some(Self::Terminal),
+            "downloads" => Some(Self::Downloads),
+            "shut_down" => Some(Self::ShutDown),
+            "restart_pc" => Some(Self::RestartPc),
+            "screen_off" => Some(Self::ScreenOff),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Run => "Run",
+            Self::TaskManager => "Task Manager",
+            Self::RestartExplorer => "Restart Explorer",
+            Self::Terminal => "Admin Terminal",
+            Self::Downloads => "Downloads",
+            Self::ShutDown => "Shut down",
+            Self::RestartPc => "Restart PC",
+            Self::ScreenOff => "Screen off",
+        }
+    }
+
+    pub fn icon(self) -> char {
+        match self {
+            Self::Run => '\u{E756}',
+            Self::TaskManager => '\u{E9D9}',
+            Self::RestartExplorer => '\u{E72C}',
+            Self::Terminal => '\u{E7EF}',
+            Self::Downloads => '\u{E896}',
+            Self::ShutDown => '\u{E7E8}',
+            Self::RestartPc => '\u{E777}',
+            Self::ScreenOff => '\u{E7F4}',
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SystemItem {
+    BuiltIn(SystemAction),
+    App(App),
+}
+
+impl SystemItem {
+    pub fn label(&self) -> &str {
+        match self {
+            Self::BuiltIn(a) => a.label(),
+            Self::App(a) => &a.label,
+        }
+    }
+}
+
+pub fn default_system() -> Vec<SystemItem> {
+    SystemAction::ALL
+        .into_iter()
+        .map(SystemItem::BuiltIn)
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub hotkey: String,
@@ -68,6 +168,7 @@ pub struct Config {
     pub apps: Vec<App>,
     pub tools: Vec<App>,
     pub sites: Vec<Site>,
+    pub system: Vec<SystemItem>,
 }
 
 impl Default for Config {
@@ -83,6 +184,7 @@ impl Default for Config {
             apps: Vec::new(),
             tools: Vec::new(),
             sites: Vec::new(),
+            system: default_system(),
         }
     }
 }
@@ -193,6 +295,9 @@ pub fn parse(text: &str) -> Result<Config, String> {
     if let Some(v) = obj.get("sites") {
         c.sites = parse_sites(v)?;
     }
+    if let Some(v) = obj.get("system") {
+        c.system = parse_system(v)?;
+    }
 
     Ok(c)
 }
@@ -208,6 +313,28 @@ fn parse_mouse(v: &Value) -> Result<Mouse, String> {
     }
 }
 
+fn parse_app_object(o: &Map<String, Value>, at: &str) -> Result<App, String> {
+    let label = match o.get("label") {
+        Some(v) => as_str(v, &format!("{at}.label"))?.to_string(),
+        None => String::new(),
+    };
+    let path = match o.get("path") {
+        Some(v) => as_str(v, &format!("{at}.path"))?.to_string(),
+        None => String::new(),
+    };
+    let args = match o.get("args") {
+        Some(v) => as_str(v, &format!("{at}.args"))?.to_string(),
+        None => String::new(),
+    };
+    if label.is_empty() {
+        return Err(format!("{at}.label is empty"));
+    }
+    if path.is_empty() {
+        return Err(format!("{at}.path is empty"));
+    }
+    Ok(App { label, path, args })
+}
+
 fn parse_apps(v: &Value, field: &str) -> Result<Vec<App>, String> {
     let arr = v
         .as_array()
@@ -220,25 +347,31 @@ fn parse_apps(v: &Value, field: &str) -> Result<Vec<App>, String> {
         let o = item
             .as_object()
             .ok_or_else(|| format!("{field}[{i}] must be an object"))?;
-        let label = match o.get("label") {
-            Some(v) => as_str(v, &format!("{field}[{i}].label"))?.to_string(),
-            None => String::new(),
-        };
-        let path = match o.get("path") {
-            Some(v) => as_str(v, &format!("{field}[{i}].path"))?.to_string(),
-            None => String::new(),
-        };
-        let args = match o.get("args") {
-            Some(v) => as_str(v, &format!("{field}[{i}].args"))?.to_string(),
-            None => String::new(),
-        };
-        if label.is_empty() {
-            return Err(format!("{field}[{i}].label is empty"));
+        out.push(parse_app_object(o, &format!("{field}[{i}]"))?);
+    }
+    Ok(out)
+}
+
+fn parse_system(v: &Value) -> Result<Vec<SystemItem>, String> {
+    let arr = v
+        .as_array()
+        .ok_or_else(|| "system must be an array".to_string())?;
+    if arr.len() > MAX_ITEMS {
+        return Err(format!("system: at most {MAX_ITEMS} are allowed"));
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, item) in arr.iter().enumerate() {
+        let o = item
+            .as_object()
+            .ok_or_else(|| format!("system[{i}] must be an object"))?;
+        if let Some(v) = o.get("builtin") {
+            let id = as_str(v, &format!("system[{i}].builtin"))?;
+            let action = SystemAction::from_id(id)
+                .ok_or_else(|| format!("unknown system[{i}].builtin value: \"{id}\""))?;
+            out.push(SystemItem::BuiltIn(action));
+        } else {
+            out.push(SystemItem::App(parse_app_object(o, &format!("system[{i}]"))?));
         }
-        if path.is_empty() {
-            return Err(format!("{field}[{i}].path is empty"));
-        }
-        out.push(App { label, path, args });
     }
     Ok(out)
 }
@@ -289,16 +422,14 @@ fn as_str<'a>(v: &'a Value, field: &str) -> Result<&'a str, String> {
 }
 
 fn to_value(c: &Config) -> Value {
-    let apps = |apps: &[App]| -> Vec<Value> {
-        let item = |a: &App| {
-            let mut m = Map::new();
-            m.insert("label".into(), Value::String(a.label.clone()));
-            m.insert("path".into(), Value::String(a.path.clone()));
-            m.insert("args".into(), Value::String(a.args.clone()));
-            Value::Object(m)
-        };
-        apps.iter().map(item).collect()
+    let app_obj = |a: &App| {
+        let mut m = Map::new();
+        m.insert("label".into(), Value::String(a.label.clone()));
+        m.insert("path".into(), Value::String(a.path.clone()));
+        m.insert("args".into(), Value::String(a.args.clone()));
+        Value::Object(m)
     };
+    let apps = |apps: &[App]| -> Vec<Value> { apps.iter().map(app_obj).collect() };
     let sites = c
         .sites
         .iter()
@@ -316,6 +447,18 @@ fn to_value(c: &Config) -> Value {
             Value::Object(m)
         })
         .collect();
+    let system = c
+        .system
+        .iter()
+        .map(|item| match item {
+            SystemItem::BuiltIn(a) => {
+                let mut m = Map::new();
+                m.insert("builtin".into(), Value::String(a.id().to_string()));
+                Value::Object(m)
+            }
+            SystemItem::App(a) => app_obj(a),
+        })
+        .collect();
 
     let mut root = Map::new();
     root.insert("hotkey".into(), Value::String(c.hotkey.clone()));
@@ -328,6 +471,7 @@ fn to_value(c: &Config) -> Value {
     root.insert("apps".into(), Value::Array(apps(&c.apps)));
     root.insert("tools".into(), Value::Array(apps(&c.tools)));
     root.insert("sites".into(), Value::Array(sites));
+    root.insert("system".into(), Value::Array(system));
     Value::Object(root)
 }
 
@@ -469,6 +613,15 @@ mod tests {
                     browser: None,
                 },
             ],
+            system: vec![
+                SystemItem::BuiltIn(SystemAction::Run),
+                SystemItem::App(App {
+                    label: "أمر مخصص".to_string(),
+                    path: r"C:\Windows\System32\cmd.exe".to_string(),
+                    args: "/k echo hi".to_string(),
+                }),
+                SystemItem::BuiltIn(SystemAction::ScreenOff),
+            ],
         }
     }
 
@@ -481,9 +634,53 @@ mod tests {
         assert!(!c.autostart);
         assert!(c.my_apps.is_empty() && c.apps.is_empty());
         assert!(c.tools.is_empty() && c.sites.is_empty());
+        assert_eq!(c.system, default_system());
+        assert_eq!(c.system.len(), 8);
         assert!(c.show_names);
         assert_eq!(THEMES.len(), 8);
         assert_eq!(THEMES[1], "Midnight");
+    }
+
+    #[test]
+    fn system_backward_compat_and_validation() {
+        // Missing "system" key keeps the 8 defaults.
+        let old = parse(r#"{"hotkey":"Ctrl+Space","theme":"Midnight"}"#).unwrap();
+        assert_eq!(old.system, default_system());
+
+        // Explicit empty array is respected.
+        let empty = parse(r#"{"system":[]}"#).unwrap();
+        assert!(empty.system.is_empty());
+
+        // Hybrid list round-trips through JSON.
+        let hybrid = Config {
+            system: vec![
+                SystemItem::BuiltIn(SystemAction::TaskManager),
+                SystemItem::App(App {
+                    label: "PowerShell".to_string(),
+                    path: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".to_string(),
+                    args: String::new(),
+                }),
+                SystemItem::BuiltIn(SystemAction::ScreenOff),
+            ],
+            ..Config::default()
+        };
+        let reparsed = parse(&render(&to_value(&hybrid)).unwrap()).unwrap();
+        assert_eq!(reparsed.system, hybrid.system);
+
+        // Validation errors name `system`.
+        let e = parse(r#"{"system":[{"builtin":"nope"}]}"#).unwrap_err();
+        assert!(e.contains("system[0].builtin"), "{e}");
+        let e = parse(r#"{"system":[{"builtin":5}]}"#).unwrap_err();
+        assert!(e.contains("system[0].builtin"), "{e}");
+        let e = parse(r#"{"system":[{"label":"","path":"C:/a.exe"}]}"#).unwrap_err();
+        assert!(e.contains("system[0].label"), "{e}");
+        let e = parse(r#"{"system":[{"label":"x","path":""}]}"#).unwrap_err();
+        assert!(e.contains("system[0].path"), "{e}");
+        let nine: Vec<String> = (0..9)
+            .map(|_| r#"{"builtin":"run"}"#.to_string())
+            .collect();
+        let e = parse(&format!(r#"{{"system":[{}]}}"#, nine.join(","))).unwrap_err();
+        assert!(e.contains("system"), "{e}");
     }
 
     #[test]

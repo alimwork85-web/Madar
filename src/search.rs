@@ -1,4 +1,4 @@
-//! What the Google slot opens: results for the copied text, or Google itself.
+//! What the Google slot opens: results for the copied text, the copied address or folder itself, or Google itself.
 
 use std::sync::Mutex;
 use std::sync::mpsc::channel;
@@ -48,7 +48,26 @@ fn target(text: &str) -> String {
     let text = clean(text);
     // Part of a long text is not what was copied.
     let fits = !text.is_empty() && text.encode_utf16().count() <= MAX_TEXT;
-    (fits.then(|| url(&text)).flatten()).unwrap_or_else(|| HOME.to_string())
+    (fits.then(|| direct(&text).or_else(|| url(&text))).flatten()).unwrap_or_else(|| HOME.to_string())
+}
+
+/// A copied web address or local folder opens as it is.
+fn direct(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    if (lower.starts_with("http://") || lower.starts_with("https://"))
+        && crate::config::is_web_url(text)
+    {
+        return Some(text.to_string());
+    }
+    // "Copy as path" adds quotes.
+    let path = text.trim_matches('"');
+    let b = path.as_bytes();
+    // Drive paths only: a share name could make Windows reach out to another computer.
+    let drive = b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b[2] == b'\\' || b[2] == b'/');
+    (drive && std::path::Path::new(path).is_dir()).then(|| path.to_string())
 }
 
 fn clipboard() -> Option<String> {
@@ -176,5 +195,26 @@ mod tests {
     fn one_line() {
         assert_eq!(clean("  a\r\n\tb\u{0}  c "), "a b c");
         assert_eq!(clean(" \r\n "), "");
+    }
+
+    #[test]
+    fn direct_targets() {
+        assert_eq!(
+            direct("https://example.com/a?b=1").as_deref(),
+            Some("https://example.com/a?b=1")
+        );
+        assert_eq!(direct("http://exa mple.com"), None);
+        assert_eq!(direct("ftp://x.y"), None);
+        let temp = std::env::temp_dir().to_string_lossy().into_owned();
+        assert_eq!(direct(&temp).as_deref(), Some(temp.as_str()));
+        assert_eq!(
+            direct(&format!("\"{temp}\"")).as_deref(),
+            Some(temp.as_str())
+        );
+        assert_eq!(direct(r"\\server\share"), None);
+        assert_eq!(direct(r"C:\no\such\folder\x9"), None);
+        let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        assert_eq!(direct(&exe), None);
+        assert_eq!(target("https://example.com"), "https://example.com");
     }
 }

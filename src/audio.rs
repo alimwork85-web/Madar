@@ -13,6 +13,10 @@ use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eMul
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput,
+    VK_MEDIA_PLAY_PAUSE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows::core::HRESULT;
 
@@ -43,6 +47,8 @@ pub struct Answer {
     pub volume: Result<Volume, String>,
     /// None when the devices were not read again.
     pub devices: Option<Vec<Device>>,
+    /// The paired Bluetooth headset, when devices were read.
+    pub headset: Option<output::Headset>,
     /// The device could not be changed.
     pub failed: bool,
 }
@@ -103,6 +109,7 @@ fn run(order: Order) -> Answer {
             return Answer {
                 volume: Err(text(e)),
                 devices: None,
+                headset: None,
                 failed: matches!(order, Order::Choose(_)),
             };
         }
@@ -115,6 +122,7 @@ fn run(order: Order) -> Answer {
     Answer {
         failed,
         devices: changed_list.then(|| output::list(&devices).unwrap_or_default()),
+        headset: changed_list.then(|| output::find_headset(&devices)).flatten(),
         volume: volume(&devices, order).map_err(text),
     }
 }
@@ -179,6 +187,25 @@ pub fn scrolled(rest: &mut i32, delta: i32) -> i32 {
     let by = *rest * STEP / NOTCH;
     *rest -= by * NOTCH / STEP;
     by
+}
+
+/// Like the media key: Windows hands it to the player that has the session.
+pub fn play_pause() {
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VK_MEDIA_PLAY_PAUSE,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let keys = [
+        key(KEYEVENTF_EXTENDEDKEY),
+        key(KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+    ];
+    let _ = unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! documents and folders go through `ShellExecuteExW`, a chosen browser is
 //! started with exactly one argument.
 
-use crate::config::{Config, is_web_url};
+use crate::config::{Config, SystemItem, is_web_url};
 use crate::maintenance;
 use crate::power;
 use crate::search;
@@ -74,13 +74,17 @@ fn plan(action: Action, c: &Config) -> Result<Plan, String> {
         Action::Terminal => Ok(Admin {
             file: format!("{START_APPS}{TERMINAL}"),
         }),
-        Action::MyApp(i) | Action::App(i) | Action::Tool(i) => {
-            let apps = match action {
-                Action::MyApp(_) => &c.my_apps,
-                Action::Tool(_) => &c.tools,
-                _ => &c.apps,
-            };
-            let app = apps.get(i).ok_or("Item not found")?;
+        Action::MyApp(i) | Action::App(i) | Action::Tool(i) | Action::SystemApp(i) => {
+            let app = match action {
+                Action::MyApp(_) => c.my_apps.get(i),
+                Action::Tool(_) => c.tools.get(i),
+                Action::SystemApp(_) => match c.system.get(i) {
+                    Some(SystemItem::App(a)) => Some(a),
+                    _ => None,
+                },
+                _ => c.apps.get(i),
+            }
+            .ok_or("Item not found")?;
             if app.args.contains('\0') {
                 return Err("Invalid arguments".to_string());
             }
@@ -130,8 +134,8 @@ fn plan(action: Action, c: &Config) -> Result<Plan, String> {
         | Action::ScreenOff
         | Action::ShutDown
         | Action::RestartPc
-        | Action::BrightnessUp
-        | Action::BrightnessDown
+        | Action::PlayPause
+        | Action::Headset
         | Action::VolumeUp
         | Action::VolumeDown
         | Action::Mute
@@ -588,6 +592,18 @@ mod tests {
         let c = Config::default();
         assert_eq!(err(Action::App(0), &c), "Item not found");
         assert_eq!(err(Action::Site(3), &c), "Item not found");
+        assert_eq!(err(Action::SystemApp(0), &c), "Item not found");
+        assert_eq!(err(Action::SystemApp(99), &c), "Item not found");
         assert!(plan(Action::AddItems, &c).is_err());
+    }
+
+    #[test]
+    fn system_custom_app_launches() {
+        let mut c = Config::default();
+        c.system[0] = SystemItem::App(app("shell:AppsFolder\\custom", ""));
+        let Plan::Shell { file, .. } = plan(Action::SystemApp(0), &c).unwrap() else {
+            panic!("custom system app goes through the shell");
+        };
+        assert_eq!(file, "shell:AppsFolder\\custom");
     }
 }
