@@ -5,6 +5,7 @@ mod audio;
 mod autostart;
 mod bluetooth;
 mod config;
+mod eclipse;
 mod favicon;
 mod icons;
 mod maintenance;
@@ -45,6 +46,8 @@ const WM_SHOW_WHEEL: u32 = WM_APP + 10;
 const WM_ACTION_DONE: u32 = WM_APP + 11;
 /// Opens the settings window once the app is no longer borrowed.
 const WM_OPEN_SETTINGS: u32 = WM_APP + 12;
+/// Opens the Eclipse dark/light mode overlay once the wheel has closed.
+const WM_OPEN_ECLIPSE: u32 = WM_APP + 50;
 const SUMMON_KEY: i32 = 1;
 const FIRST_WHEEL_KEY: i32 = 100;
 const ANIMATION: usize = 1;
@@ -824,6 +827,18 @@ impl App {
                 self.close();
                 unsafe { SetTimer(Some(self.hwnd), SCREEN, SCREEN_MS, None) };
             }
+            Target::Do(Action::Eclipse) => {
+                let center = self.center;
+                self.close();
+                let _ = unsafe {
+                    PostMessageW(
+                        Some(self.hwnd),
+                        WM_OPEN_ECLIPSE,
+                        WPARAM(center.x as usize),
+                        LPARAM(center.y as isize),
+                    )
+                };
+            }
             Target::Do(Action::PlayPause) => audio::play_pause(),
             Target::Do(Action::Headset) => {
                 self.hot = Some(i);
@@ -1453,6 +1468,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }),
         WM_OPEN_SETTINGS => {
             open_settings(w.0);
+            Some(())
+        }
+        WM_OPEN_ECLIPSE => {
+            let near = POINT {
+                x: w.0 as i32,
+                y: l.0 as i32,
+            };
+            let (dark_wp, light_wp) = with_app(|a| {
+                (
+                    a.config.dark_wallpaper.clone(),
+                    a.config.light_wallpaper.clone(),
+                )
+            })
+            .unwrap_or((None, None));
+            eclipse::open(near, dark_wp, light_wp);
             Some(())
         }
         WM_ACTION_DONE => with_app(App::launched),

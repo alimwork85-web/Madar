@@ -169,6 +169,8 @@ pub struct Config {
     pub tools: Vec<App>,
     pub sites: Vec<Site>,
     pub system: Vec<SystemItem>,
+    pub dark_wallpaper: Option<String>,
+    pub light_wallpaper: Option<String>,
 }
 
 impl Default for Config {
@@ -185,6 +187,8 @@ impl Default for Config {
             tools: Vec::new(),
             sites: Vec::new(),
             system: default_system(),
+            dark_wallpaper: None,
+            light_wallpaper: None,
         }
     }
 }
@@ -297,6 +301,22 @@ pub fn parse(text: &str) -> Result<Config, String> {
     }
     if let Some(v) = obj.get("system") {
         c.system = parse_system(v)?;
+    }
+    if let Some(v) = obj.get("dark_wallpaper") {
+        c.dark_wallpaper = match v {
+            Value::Null => None,
+            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+            Value::String(_) => None,
+            _ => return Err("dark_wallpaper must be a string or null".to_string()),
+        };
+    }
+    if let Some(v) = obj.get("light_wallpaper") {
+        c.light_wallpaper = match v {
+            Value::Null => None,
+            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+            Value::String(_) => None,
+            _ => return Err("light_wallpaper must be a string or null".to_string()),
+        };
     }
 
     Ok(c)
@@ -472,6 +492,12 @@ fn to_value(c: &Config) -> Value {
     root.insert("tools".into(), Value::Array(apps(&c.tools)));
     root.insert("sites".into(), Value::Array(sites));
     root.insert("system".into(), Value::Array(system));
+    if let Some(p) = &c.dark_wallpaper {
+        root.insert("dark_wallpaper".into(), Value::String(p.clone()));
+    }
+    if let Some(p) = &c.light_wallpaper {
+        root.insert("light_wallpaper".into(), Value::String(p.clone()));
+    }
     Value::Object(root)
 }
 
@@ -622,6 +648,8 @@ mod tests {
                 }),
                 SystemItem::BuiltIn(SystemAction::ScreenOff),
             ],
+            dark_wallpaper: Some(r"C:\Wallpapers\dark.jpg".to_string()),
+            light_wallpaper: Some(r"C:\Wallpapers\light.jpg".to_string()),
         }
     }
 

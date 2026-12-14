@@ -61,6 +61,7 @@ pub enum Action {
     PlayPause,
     Headset,
     Google,
+    Eclipse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,7 +136,7 @@ pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
     match page {
         Page::Root => vec![
             slot("My Apps", '\u{E734}', Open(Page::MyApps)),
-            slot("Apps", '\u{E71D}', Open(Page::Apps)),
+            slot("Eclipse", '\u{E708}', Do(Eclipse)),
             slot("Sites", '\u{E774}', Open(Page::Sites)),
             slot("Google", '\u{E721}', Do(Google)),
             slot("System", '\u{E770}', Open(Page::System)),
@@ -392,6 +393,7 @@ mod tests {
         assert_eq!(sound[4].target, Target::Do(Action::PlayPause));
         assert_eq!(sound[5].target, Target::Do(Action::Headset));
         let root = slots(Page::Root, &c);
+        assert_eq!(root[1].target, Target::Do(Action::Eclipse));
         assert_eq!(root[3].target, Target::Do(Action::Google));
         assert_eq!(root[7].target, Target::Open(Page::Tools));
         c.tools = vec![c.my_apps[0].clone(); 8];

@@ -139,7 +139,8 @@ fn plan(action: Action, c: &Config) -> Result<Plan, String> {
         | Action::VolumeUp
         | Action::VolumeDown
         | Action::Mute
-        | Action::Output(_) => Err("Not ready".to_string()),
+        | Action::Output(_)
+        | Action::Eclipse => Err("Not ready".to_string()),
     }
 }
 
