@@ -82,6 +82,8 @@ pub struct Slot {
     pub image: Option<Rc<Icon>>,
     /// `icon` is a site's first letter, drawn on a disc until its icon is saved.
     pub letter: bool,
+    /// Icon color on dark themes, then on light ones, when Colored icons is on.
+    pub color: Option<(u32, u32)>,
     pub target: Target,
 }
 
@@ -91,8 +93,13 @@ fn slot(label: &str, icon: char, target: Target) -> Slot {
         icon,
         image: None,
         letter: false,
+        color: None,
         target,
     }
+}
+
+fn tinted(s: Slot, dark: u32, light: u32) -> Slot {
+    Slot { color: Some((dark, light)), ..s }
 }
 
 /// A site shows its first letter or digit until its own icon is saved.
@@ -102,6 +109,20 @@ fn site(label: &str, i: usize) -> Slot {
     Slot {
         letter: first.is_some(),
         ..slot(label, first.unwrap_or('\u{E774}'), Target::Do(Action::Site(i)))
+    }
+}
+
+/// Icon color of a built-in System action on dark themes, then on light ones.
+fn system_color(a: SystemAction) -> (u32, u32) {
+    match a {
+        SystemAction::Run => (0x4CC9F0, 0x0B7FAB),
+        SystemAction::TaskManager => (0x6BD48A, 0x1F8A43),
+        SystemAction::RestartExplorer => (0xF7C948, 0xA06E00),
+        SystemAction::Terminal => (0xB9A6FF, 0x6B4FD8),
+        SystemAction::Downloads => (0x4C8DF6, 0x1A66E0),
+        SystemAction::ShutDown => (0xFF6B6B, 0xD23B3B),
+        SystemAction::RestartPc => (0xFF9F5A, 0xBF590D),
+        SystemAction::ScreenOff => (0x9AA8C7, 0x56658A),
     }
 }
 
@@ -135,19 +156,22 @@ pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
     };
     match page {
         Page::Root => vec![
-            slot("My Apps", '\u{E734}', Open(Page::MyApps)),
-            slot("Eclipse", '\u{E708}', Do(Eclipse)),
-            slot("Sites", '\u{E774}', Open(Page::Sites)),
-            slot("Google", '\u{E721}', Do(Google)),
-            slot("System", '\u{E770}', Open(Page::System)),
-            slot("Win Settings", '\u{E713}', Do(Settings)),
-            slot("Sound", '\u{E767}', Open(Page::Sound)),
-            slot("Tools", '\u{EC7A}', Open(Page::Tools)),
+            tinted(slot("My Apps", '\u{E734}', Open(Page::MyApps)), 0xF7C948, 0xA06E00),
+            tinted(slot("Eclipse", '\u{E708}', Do(Eclipse)), 0xFFFFFF, 0x5B6B8C),
+            tinted(slot("Sites", '\u{E774}', Open(Page::Sites)), 0x4CC9A6, 0x0E8A6A),
+            tinted(slot("Google", '\u{E721}', Do(Google)), 0x4C8DF6, 0x1A66E0),
+            tinted(slot("System", '\u{E770}', Open(Page::System)), 0xB9A6FF, 0x6B4FD8),
+            tinted(slot("Win Settings", '\u{E713}', Do(Settings)), 0xAEB8C2, 0x6B7785),
+            tinted(slot("Sound", '\u{E767}', Open(Page::Sound)), 0xFF9F5A, 0xBF590D),
+            tinted(slot("Tools", '\u{EC7A}', Open(Page::Tools)), 0xFF6B6B, 0xD23B3B),
         ],
         Page::System => folder(
             (c.system.iter().enumerate())
                 .map(|(i, item)| match item {
-                    SystemItem::BuiltIn(a) => slot(a.label(), a.icon(), Do(system_action(*a))),
+                    SystemItem::BuiltIn(a) => {
+                        let (dark, light) = system_color(*a);
+                        tinted(slot(a.label(), a.icon(), Do(system_action(*a))), dark, light)
+                    }
                     SystemItem::App(a) => slot(&a.label, '\u{ECAA}', Do(SystemApp(i))),
                 })
                 .collect(),
@@ -178,12 +202,12 @@ pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
             "Add site",
         ),
         Page::Sound => fill(vec![
-            slot("Volume up", '\u{E995}', Do(VolumeUp)),
-            slot("Mute", '\u{E74F}', Do(Mute)),
-            slot("Volume down", '\u{E993}', Do(VolumeDown)),
-            slot("Bluetooth", '\u{E702}', Do(Bluetooth)),
-            slot("Play/Pause", '\u{E768}', Do(PlayPause)),
-            slot("Connect", '\u{E7F6}', Do(Headset)),
+            tinted(slot("Volume up", '\u{E995}', Do(VolumeUp)), 0x6BD48A, 0x1F8A43),
+            tinted(slot("Mute", '\u{E74F}', Do(Mute)), 0xFF6B6B, 0xD23B3B),
+            tinted(slot("Volume down", '\u{E993}', Do(VolumeDown)), 0xFF9F5A, 0xBF590D),
+            tinted(slot("Bluetooth", '\u{E702}', Do(Bluetooth)), 0x4C8DF6, 0x1A66E0),
+            tinted(slot("Play/Pause", '\u{E768}', Do(PlayPause)), 0xB9A6FF, 0x6B4FD8),
+            tinted(slot("Connect", '\u{E7F6}', Do(Headset)), 0x4CC9F0, 0x0B7FAB),
         ]),
     }
 }

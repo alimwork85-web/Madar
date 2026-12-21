@@ -108,6 +108,7 @@ const ID_THEME: u16 = 102;
 const ID_AUTOSTART: u16 = 103;
 const ID_NAMES: u16 = 104;
 const ID_SIZE: u16 = 105;
+const ID_COLORED: u16 = 106;
 const TAB_ID: u16 = 110;
 const TAB_TEXT: [&str; 5] = ["M&y Apps", "A&pps", "Too&ls", "S&ites", "&System"];
 const ITEMS_ID: u16 = 120;
@@ -178,6 +179,7 @@ struct Widgets {
     size: HWND,
     autostart: HWND,
     names: HWND,
+    colored: HWND,
     tabs: [HWND; 5],
     items: HWND,
     buttons: [HWND; 9],
@@ -189,7 +191,7 @@ impl Widgets {
     /// Every control, for one font pass.
     fn all(self) -> Vec<HWND> {
         let mut v = vec![self.hotkey, self.mouse, self.theme, self.size];
-        v.extend([self.autostart, self.names]);
+        v.extend([self.autostart, self.names, self.colored]);
         v.extend(self.tabs);
         v.push(self.items);
         v.extend(self.buttons);
@@ -698,7 +700,7 @@ fn setup(hwnd: HWND) -> bool {
     let (big, small, owned) = load_icons();
 
     let w = unsafe { build_controls(hwnd) };
-    if w.all().len() != 33 {
+    if w.all().len() != 34 {
         free(w, font, big, small, owned);
         return false;
     }
@@ -796,6 +798,7 @@ unsafe fn build_controls(hwnd: HWND) -> Widgets {
     };
     w.error[4] = error(4);
     w.names = unsafe { make(hwnd, w!("BUTTON"), "Show &names", check, ID_NAMES) };
+    w.colored = unsafe { make(hwnd, w!("BUTTON"), "Colored icons", check, ID_COLORED) };
     w.error[5] = error(5);
     for (i, text) in TAB_TEXT.iter().enumerate() {
         // One group: Tab reaches the pressed one, the arrows switch.
@@ -953,6 +956,13 @@ fn command(id: u16, code: u16) {
             };
             let on = send(w.names, BM_GETCHECK, 0, 0) == BST_CHECKED.0 as isize;
             apply(Field::Names, list_sel(w.items), |c| c.show_names = on);
+        }
+        ID_COLORED if code == BN_CLICKED as u16 => {
+            let Some(w) = with_state(|s| s.w) else {
+                return;
+            };
+            let on = send(w.colored, BM_GETCHECK, 0, 0) == BST_CHECKED.0 as isize;
+            apply(Field::Names, list_sel(w.items), |c| c.colored_icons = on);
         }
         ITEMS_ID if code == LBN_SELCHANGE as u16 => update_buttons(),
         ITEMS_ID if code == LBN_DBLCLK as u16 => item(EDIT),
@@ -1208,7 +1218,14 @@ fn arrange(s: &State, width: i32, height: i32) -> Vec<(HWND, i32, i32, i32, i32)
     }
 
     for (control, i) in [(s.w.autostart, 4), (s.w.names, 5)] {
-        out.push((control, xc, y, cw, g.ctl));
+        if i == 5 {
+            // Colored icons shares the Show names row, and its error line.
+            let half = (cw - g.gap) / 2;
+            out.push((control, xc, y, half, g.ctl));
+            out.push((s.w.colored, xc + half + g.gap, y, cw - half - g.gap, g.ctl));
+        } else {
+            out.push((control, xc, y, cw, g.ctl));
+        }
         let shown = s.errors[i].is_some();
         out.push((
             s.w.error[i],
@@ -1322,6 +1339,7 @@ fn refresh(sel: Option<usize>) {
     };
     check(w.autostart, c.autostart);
     check(w.names, c.show_names);
+    check(w.colored, c.colored_icons);
     for (tab, l) in w.tabs.into_iter().zip(LISTS) {
         check(tab, l == list);
     }

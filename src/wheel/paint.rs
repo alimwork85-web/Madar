@@ -140,6 +140,8 @@ pub struct Scene<'a> {
     pub pressed: Option<usize>,
     /// False: icons alone, without names and digits.
     pub names: bool,
+    /// True: slots with a `color` draw their icon in it.
+    pub colored: bool,
     pub hub: &'a str,
     /// The hub text fading out, and how far `hub` has faded in (0 to 1).
     pub hub_was: Option<(&'a str, f32)>,
@@ -570,10 +572,19 @@ impl Painter {
                 }
             }
             // High Contrast keeps the system's colors; the highlight turns the icon back to on_accent.
+            let tint = match slot.color {
+                Some((dark, light)) if s.colored && !off && !p.outline => {
+                    let light_theme = luminance(p.plate) > luminance(p.slot);
+                    let c = if light_theme { light } else { dark };
+                    Some(brush(mix(p.on_accent, c, level))?)
+                }
+                _ => None,
+            };
+            let icon_ink = tint.as_ref().unwrap_or(&ink);
             if s.names {
-                self.slot_text(rt, slot, i, n, &ink, fill)?;
+                self.slot_text(rt, slot, i, n, &ink, icon_ink, fill)?;
             } else {
-                self.slot_icon(rt, slot, i, n, &ink, fill)?;
+                self.slot_icon(rt, slot, i, n, icon_ink, fill)?;
             }
         }
         Ok(())
@@ -616,6 +627,7 @@ impl Painter {
         i: usize,
         n: usize,
         ink: &ID2D1SolidColorBrush,
+        icon_ink: &ID2D1SolidColorBrush,
         fill: u32,
     ) -> Result<()> {
         let a = std::f32::consts::TAU * i as f32 / n as f32;
@@ -642,9 +654,9 @@ impl Painter {
                     self.letter(rt, slot.icon, at, icons::WITH_NAME, ink, fill)?
                 }
                 None if slot.target == Target::Do(Action::Headset) => {
-                    self.earbuds(rt, (x, top + 12.0), icons::WITH_NAME, ink);
+                    self.earbuds(rt, (x, top + 12.0), icons::WITH_NAME, icon_ink);
                 }
-                None => rt.DrawTextLayout(pt!(x - 15.0, top), &icon, ink, plain),
+                None => rt.DrawTextLayout(pt!(x - 15.0, top), &icon, icon_ink, plain),
             }
             rt.DrawTextLayout(pt!(x + 15.0, top), &digit, ink, plain);
             // The layout centers its text in 36 px, so shift up by half the spare room.

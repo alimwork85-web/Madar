@@ -1,7 +1,7 @@
 //! Settings file (`config.json`): parse, validate, load and save.
 //!
 //! JSON shape: a single object with `hotkey`, `mouse`, `theme`, `size`, `autostart`,
-//! `show_names`, `my_apps`, `apps`, `tools`, `sites` and `system`. Unknown keys are ignored; missing keys take the default.
+//! `show_names`, `colored_icons`, `my_apps`, `apps`, `tools`, `sites` and `system`. Unknown keys are ignored; missing keys take the default.
 
 use serde_json::{Map, Value};
 use std::io::{Read, Write};
@@ -164,6 +164,8 @@ pub struct Config {
     pub autostart: bool,
     /// False: the wheel shows icons only.
     pub show_names: bool,
+    /// True: built-in icons each draw in their own color.
+    pub colored_icons: bool,
     pub my_apps: Vec<App>,
     pub apps: Vec<App>,
     pub tools: Vec<App>,
@@ -182,6 +184,7 @@ impl Default for Config {
             size: Size::Large,
             autostart: false,
             show_names: true,
+            colored_icons: false,
             my_apps: Vec::new(),
             apps: Vec::new(),
             tools: Vec::new(),
@@ -286,6 +289,11 @@ pub fn parse(text: &str) -> Result<Config, String> {
         c.show_names = v
             .as_bool()
             .ok_or_else(|| "show_names must be a boolean".to_string())?;
+    }
+    if let Some(v) = obj.get("colored_icons") {
+        c.colored_icons = v
+            .as_bool()
+            .ok_or_else(|| "colored_icons must be a boolean".to_string())?;
     }
     if let Some(v) = obj.get("my_apps") {
         c.my_apps = parse_apps(v, "my_apps")?;
@@ -487,6 +495,7 @@ fn to_value(c: &Config) -> Value {
     root.insert("size".into(), Value::String(c.size.as_str().into()));
     root.insert("autostart".into(), Value::Bool(c.autostart));
     root.insert("show_names".into(), Value::Bool(c.show_names));
+    root.insert("colored_icons".into(), Value::Bool(c.colored_icons));
     root.insert("my_apps".into(), Value::Array(apps(&c.my_apps)));
     root.insert("apps".into(), Value::Array(apps(&c.apps)));
     root.insert("tools".into(), Value::Array(apps(&c.tools)));
@@ -605,6 +614,7 @@ mod tests {
             size: Size::Small,
             autostart: true,
             show_names: false,
+            colored_icons: true,
             my_apps: vec![App {
                 label: "مدار".to_string(),
                 path: r"C:\Madar\madar.exe".to_string(),
@@ -665,6 +675,7 @@ mod tests {
         assert_eq!(c.system, default_system());
         assert_eq!(c.system.len(), 8);
         assert!(c.show_names);
+        assert!(!c.colored_icons);
         assert_eq!(THEMES.len(), 8);
         assert_eq!(THEMES[1], "Midnight");
     }
@@ -858,6 +869,7 @@ mod tests {
                 .contains("my_apps[0]")
         );
         assert!(parse(r#"{"show_names":1}"#).is_err());
+        assert!(parse(r#"{"colored_icons":1}"#).is_err());
         assert!(parse(r#"{"sites":[7]}"#).is_err());
     }
 

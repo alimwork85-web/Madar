@@ -19,7 +19,7 @@ Developer: Ali Alhumedi.
 
 <h2><img src="assets/titles/download.svg" alt="Download"></h2>
 
-Take `Madar-v0.6.0-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
+Take `Madar-v0.7.0-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
 There is no installer. The EXE is not signed yet ([Code signing policy](#code-signing-policy)), so SmartScreen may warn: More info, then Run anyway.
 A `.sha256` file next to it holds its checksum.
 
@@ -144,7 +144,7 @@ The interface layout comes from com-policy-config by sidit77, under the MIT lice
 
 <h2><img src="assets/titles/settings.svg" alt="Settings"></h2>
 
-The Settings window changes the shortcut, the mouse button, the theme, the size, starting with Windows, Show names and the lists.
+The Settings window changes the shortcut, the mouse button, the theme, the size, starting with Windows, Show names, Colored icons and the lists.
 
 - Start with Windows follows Task Manager: an entry turned off there shows as off here. If the EXE was moved,
   running it once from its new place corrects the entry.
@@ -152,6 +152,7 @@ The Settings window changes the shortcut, the mouse button, the theme, the size,
   The settings windows, the tray menu and the menu of an item take its colors too.
 - Size is how large the wheel is: Large (the default), Medium (85%) or Small (75%). The next opening uses it.
 - Show names off draws each slot as its icon alone, without label or digit. The digits still work.
+- Colored icons (off by default) gives each icon on the main page, the Sound page and the built-in System actions its own color, with darker shades on the light themes.
 - One list shows at a time: My Apps, Apps, Tools, Sites or System.
 - Add asks for a name, a program path and optional arguments, or for a site a name, an http or https
   address and an optional browser. Browse picks the file; the Start menu button,
