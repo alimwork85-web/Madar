@@ -709,7 +709,6 @@ impl App {
                 _ => None,
             },
             names: self.config.show_names,
-            colored: self.config.colored_icons,
             hub: &hub,
             hub_was: self.hub_was.as_ref().map(|(was, s)| (was.as_str(), part(*s, HUB_MS))),
             slots_in: self.page_in.map(|(s, back)| (s.elapsed().as_secs_f32() * 1000.0, back)),
@@ -1207,7 +1206,7 @@ fn changed(old: &Config, new: &Config) -> Field {
         Field::Size
     } else if old.autostart != new.autostart {
         Field::Autostart
-    } else if old.show_names != new.show_names || old.colored_icons != new.colored_icons {
+    } else if old.show_names != new.show_names {
         Field::Names
     } else if old.my_apps != new.my_apps {
         Field::MyApps
