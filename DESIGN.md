@@ -26,6 +26,8 @@ Sizes: Large as above, Medium 85%, Small 75%; icons, text and gaps follow. A cho
 Order: My Apps, Apps, Sites, Google, System, Win Settings (opens Windows Settings), Sound, Tools. A folder replaces the slots in place. Every page shows 8 places.
 My Apps holds the programs the user made, Tools the user's tools, Apps all others. They work alike and a program can move between them.
 With Show names off, every slot shows its icon alone, 32 and centered, without digit and label. The digits still work and the hub still names the slot.
+
+With Colored icons on (off by default, beside Show names), the eight main-page icons take their own color: My Apps yellow, Eclipse white, Sites green, Google blue, System violet, Win Settings gray, Sound orange, Tools red; light themes use darker shades of the same hues. Labels, digits, other pages and High Contrast keep the text color, and a highlighted slot's icon turns to the accent's text color.
 Sound (the Sound page): Volume up, Mute (Unmute when muted), Volume down, Bluetooth, Play/Pause (sends the media Play/Pause key; the wheel stays open), Connect (auto-detects a paired Bluetooth headset by name; one press turns Bluetooth on if off, connects it, and makes it the default output while the hub shows Turning on..., Connecting..., Connected or Failed), then 2 places for the output devices by name, the current one with a check mark. With more than 2 devices: the current one, then `More`, which opens Windows sound settings. While the page shows, the devices and the volume are read again every second. Changing the volume or the device keeps the wheel open. The calls device is never changed.
 A press on Volume up or down goes to the next of 0, 5, 10, 20, 30 up to 100%.
 The mouse wheel changes the volume by 2% a notch anywhere on the Sound page, and over the Sound slot of the first page; raising it unmutes. On the Sound page Up and Down change the volume by 2%; Left, Right and Tab move. The hub shows `40%` or `Muted` under the slot's name, the full name of a device, or `No output device`.
@@ -51,12 +53,12 @@ Replace from Start takes the program's name and clears the arguments. Remove cha
 | State | Drawing |
 |---|---|
 | Normal | slot color, text color |
-| Hover or keyboard focus | accent color, on-accent text. 70 ms crossfade when animations are on |
-| Pressed | accent color, 2 px inner outline in on-accent |
+| Hover or keyboard focus | accent color, on-accent text. The highlight travels the short way round from the last slot, lighting the slots it passes: 70 ms to a neighbour, 20 ms more per further slot |
+| Pressed | accent color, 2 px inner outline in on-accent; the slot sinks to 0.97 about its middle over 60 ms while held |
 | Disabled | hub color, text at 60%, label `Not ready` in the hub on hover |
 | First free place in My Apps, Apps, Tools, Sites, or System | `Add app` or `Add site`, opens Settings at that list |
 | Other free places | slot color at 35% over the plate (80% in Aqua; in High Contrast a 1 px outline in its disabled text color), no text, no hover, skipped by the keyboard |
-| Error | message in the hub for 4 s, wheel stays open |
+| Error | message in the hub for 4 s, wheel stays open; the hub shakes sideways once (5 px, three swings, 280 ms). `Not ready` shakes too |
 
 ## Themes
 Hex without `#`. Default Midnight. Windows High Contrast overrides every theme.
@@ -77,7 +79,7 @@ Slots are shaded from top left to bottom right across the wheel: dark themes fro
 Colored program icons get a neutral base behind them when their contrast with the slot is below 3:1.
 
 ## Motion
-Opening, keyboard and mouse: opacity and 0.96 to 1 scale over 120 ms, ease-out. The highlight crossfades between slots over 70 ms. Closing by Esc, Backspace or the hub: 75 ms fade; the keys and clicks are released at once, and opening again cancels it. Other closings: none. All off when Windows animations are off.
+Opening, keyboard and mouse: opacity and 0.96 to 1 scale over 120 ms, ease-out. The highlight travels between slots (see Slot states), and the hub text crossfades to the new name over 90 ms. Another page: its slots come in one after another, each fading in and growing from 0.9 to 1 over 90 ms, 10 ms apart, clockwise from the top (Back: the other way round), about 160 ms in all. Closing by Esc, Backspace or the hub, and after a chosen action is done (a program started, Eclipse, Screen off, Add app): 75 ms fade; the keys and clicks are released at once, and opening again cancels it. Other closings (an outside click, pausing): none. Motion runs also with Windows' animations off (owner decision 2026-12-21).
 
 ## Welcome window
 Only when Madar starts without a settings file. Title `Welcome to Madar`, 420 x 420, at least 320 x 320, on the screen of the pointer, in the theme like Settings. A line on how to open the wheel (the shortcut, then Back), then a checklist: the default browser (by its name in the Start menu), File Explorer, Terminal, Notepad, Calculator, Snipping Tool, those installed. Each row draws a box, checked or not, and no highlight; the row with the focus has an accent frame. Space or a click checks a row. The first three start checked. Add (default, Enter) puts the checked ones on Apps; Skip, Esc or closing leaves the lists empty. Either way the settings file is written, so it never shows again. With nothing to offer it does not show.

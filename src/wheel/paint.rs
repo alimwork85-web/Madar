@@ -140,11 +140,84 @@ pub struct Scene<'a> {
     pub pressed: Option<usize>,
     /// False: icons alone, without names and digits.
     pub names: bool,
+    /// True: slots with a `color` draw their icon in it.
+    pub colored: bool,
     pub hub: &'a str,
+    /// The hub text fading out, and how far `hub` has faded in (0 to 1).
+    pub hub_was: Option<(&'a str, f32)>,
+    /// Milliseconds since this page's slots began coming in, and whether it was Back.
+    pub slots_in: Option<(f32, bool)>,
+    /// 0 to 1, how far the pressed slot has sunk in.
+    pub press: f32,
+    /// The hub's sideways shake at an error, in logical pixels.
+    pub hub_dx: f32,
     pub hub_hot: bool,
     pub palette: Palette,
     /// 0 to 1, opening animation.
     pub progress: f32,
+}
+
+/// Delay between one slot and the next coming in, and how long each takes.
+const SLOT_STEP_MS: f32 = 10.0;
+const SLOT_IN_MS: f32 = 90.0;
+
+/// How far slot `i` of `n` has come in (0 to 1, eased) `ms` after its page opened:
+/// clockwise from the top, or after Back the other way round from the top.
+pub fn slot_in(i: usize, n: usize, ms: f32, back: bool) -> f32 {
+    let order = if back && i > 0 { n - i } else { i };
+    let p = ((ms - order as f32 * SLOT_STEP_MS) / SLOT_IN_MS).clamp(0.0, 1.0);
+    1.0 - (1.0 - p).powi(3)
+}
+
+/// How far the highlight has reached slot `i`, 0 to 1. Moving from `was` to `hot`, it travels the short
+/// way round the wheel and lights the slots it passes; coming from nowhere it fades in.
+pub fn glow_level(i: usize, n: usize, hot: Option<usize>, was: Option<usize>, glow: f32) -> f32 {
+    match (was, hot) {
+        (Some(a), Some(b)) if a != b && n > 1 => {
+            let f = a as f32 + ring_steps(a, b, n) as f32 * glow;
+            let mut dist = (i as f32 - f).rem_euclid(n as f32);
+            if dist > n as f32 / 2.0 {
+                dist = n as f32 - dist;
+            }
+            (1.0 - dist).max(0.0)
+        }
+        _ if hot == Some(i) => glow,
+        _ if was == Some(i) => 1.0 - glow,
+        _ => 0.0,
+    }
+}
+
+/// Signed steps from slot `a` to `b` the short way round `n` slots (clockwise positive).
+fn ring_steps(a: usize, b: usize, n: usize) -> i32 {
+    let n = n as i32;
+    ((b as i32 - a as i32) % n + n + n / 2) % n - n / 2
+}
+
+/// The highlight's travel time: `one` for a neighbour, a little more for each further slot.
+pub fn glow_ms(was: Option<usize>, hot: Option<usize>, n: usize, one: f32) -> f32 {
+    match (was, hot) {
+        (Some(a), Some(b)) if n > 1 => one + 20.0 * (ring_steps(a, b, n).abs() - 1).max(0) as f32,
+        _ => one,
+    }
+}
+
+/// How long a page of `n` slots takes to come in.
+pub fn page_in_ms(n: usize) -> f32 {
+    n.saturating_sub(1) as f32 * SLOT_STEP_MS + SLOT_IN_MS
+}
+
+/// A layer that draws what is inside it at `opacity`.
+fn layer(opacity: f32) -> D2D1_LAYER_PARAMETERS {
+    let mut identity = D2D1_DRAWING_STATE_DESCRIPTION::default().transform;
+    (identity.M11, identity.M22) = (1.0, 1.0);
+    D2D1_LAYER_PARAMETERS {
+        contentBounds: D2D_RECT_F { left: -f32::MAX, top: -f32::MAX, right: f32::MAX, bottom: f32::MAX },
+        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        maskTransform: identity,
+        opacity,
+        layerOptions: D2D1_LAYER_OPTIONS_NONE,
+        ..Default::default()
+    }
 }
 
 /// Memory bitmap the frame is drawn into.
@@ -376,25 +449,100 @@ impl Painter {
             }
         }
         let n = s.slots.len();
+        let mut base = D2D1_DRAWING_STATE_DESCRIPTION::default().transform;
+        unsafe { rt.GetTransform(&mut base) };
         for (i, slot) in s.slots.iter().enumerate() {
+            // Coming in: faded and a little in toward the hub.
+            let come = s.slots_in.map_or(1.0, |(ms, back)| slot_in(i, n, ms, back));
+            if come <= 0.0 {
+                continue;
+            }
+            if come < 1.0 {
+                let mut m = base;
+                let k = 0.9 + 0.1 * come;
+                (m.M11, m.M22) = (base.M11 * k, base.M22 * k);
+                unsafe {
+                    rt.SetTransform(&m);
+                    rt.PushLayer(&layer(come), None);
+                }
+            }
+            let sunk = s.pressed == Some(i) && s.press > 0.0;
+            if sunk {
+                // Sinks in a little about its own middle.
+                let mut now = base;
+                unsafe { rt.GetTransform(&mut now) };
+                let a = i as f32 * std::f32::consts::TAU / n as f32;
+                let r = (OUTER_R + INNER_R) / 2.0;
+                let (cx, cy) = (a.sin() * r, -a.cos() * r);
+                let k = 1.0 - 0.03 * s.press;
+                let mut m = now;
+                (m.M11, m.M22) = (now.M11 * k, now.M22 * k);
+                m.M31 = now.M31 + now.M11 * cx * (1.0 - k);
+                m.M32 = now.M32 + now.M22 * cy * (1.0 - k);
+                unsafe { rt.SetTransform(&m) };
+            }
+            self.slot(rt, s, i, slot, (&normal, &faint), (&on_accent, &disabled))?;
+            if come < 1.0 {
+                unsafe { rt.PopLayer() };
+            }
+            if come < 1.0 || sunk {
+                unsafe { rt.SetTransform(&base) };
+            }
+        }
+        let hub = self.layout(s.hub, &self.label, 92.0, 70.0)?;
+        if s.hub_dx != 0.0 {
+            let mut m = base;
+            m.M31 += base.M11 * s.hub_dx;
+            unsafe { rt.SetTransform(&m) };
+        }
+        unsafe {
+            if s.hub_hot {
+                rt.FillEllipse(&disc(HUB_R), &brush(p.accent)?);
+            } else if p.outline {
+                rt.DrawEllipse(&disc(HUB_R - 0.5), &text, 1.0, None);
+            } else {
+                rt.FillEllipse(&disc(HUB_R), &shade(p.hub_tones(), HUB_R)?);
+            }
+            let ink = brush(if s.hub_hot { p.on_accent } else { p.text })?;
+            if let Some((was, mix)) = s.hub_was {
+                let old = self.layout(was, &self.label, 92.0, 70.0)?;
+                let fading = brush(if s.hub_hot { p.on_accent } else { p.text })?;
+                fading.SetOpacity(1.0 - mix);
+                ink.SetOpacity(mix);
+                rt.DrawTextLayout(pt!(-46.0, -35.0), &old, &fading, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            rt.DrawTextLayout(pt!(-46.0, -35.0), &hub, &ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            rt.SetTransform(&base);
+        }
+        Ok(())
+    }
+
+    /// One slot, in its state (normal, hot or fading, pressed, disabled, free).
+    fn slot(
+        &self,
+        rt: &ID2D1DCRenderTarget,
+        s: &Scene,
+        i: usize,
+        slot: &Slot,
+        (normal, faint): (&ID2D1LinearGradientBrush, &ID2D1LinearGradientBrush),
+        (on_accent, disabled): (&ID2D1SolidColorBrush, &ID2D1SolidColorBrush),
+    ) -> Result<()> {
+        let p = s.palette;
+        let brush = |c| unsafe { rt.CreateSolidColorBrush(&color(c), None) };
+        let n = s.slots.len();
+        {
             if slot.target == Target::Empty {
                 unsafe {
-                    rt.FillGeometry(&self.slot_shape(i, n, 0.0)?, &faint, None);
+                    rt.FillGeometry(&self.slot_shape(i, n, 0.0)?, faint, None);
                     if p.outline {
-                        rt.DrawGeometry(&self.slot_shape(i, n, 0.5)?, &disabled, 1.0, None);
+                        rt.DrawGeometry(&self.slot_shape(i, n, 0.5)?, disabled, 1.0, None);
                     }
                 }
-                continue;
+                return Ok(());
             }
             let off = slot.target == Target::Disabled;
             let hot = s.hot == Some(i);
-            let level = if hot {
-                s.glow
-            } else if s.was_hot == Some(i) {
-                1.0 - s.glow
-            } else {
-                0.0
-            };
+            let level = glow_level(i, n, s.hot, s.was_hot, s.glow);
             let (fill, ink) = if off {
                 (p.plate, disabled.clone())
             } else {
@@ -408,7 +556,7 @@ impl Painter {
                 if off {
                     rt.FillGeometry(&shape, &brush(fill)?, None);
                 } else {
-                    rt.FillGeometry(&shape, &normal, None);
+                    rt.FillGeometry(&shape, normal, None);
                     if level > 0.0 {
                         let hot_brush = brush(p.accent)?;
                         hot_brush.SetOpacity(level);
@@ -420,26 +568,24 @@ impl Painter {
                     rt.DrawGeometry(&self.slot_shape(i, n, 0.5)?, &ink, 1.0, None);
                 }
                 if s.pressed == Some(i) && !off {
-                    rt.DrawGeometry(&self.slot_shape(i, n, 4.0)?, &on_accent, 2.0, None);
+                    rt.DrawGeometry(&self.slot_shape(i, n, 4.0)?, on_accent, 2.0, None);
                 }
             }
+            // High Contrast keeps the system's colors; the highlight turns the icon back to on_accent.
+            let tint = match slot.color {
+                Some((dark, light)) if s.colored && !off && !p.outline => {
+                    let light_theme = luminance(p.plate) > luminance(p.slot);
+                    let c = if light_theme { light } else { dark };
+                    Some(brush(mix(p.on_accent, c, level))?)
+                }
+                _ => None,
+            };
+            let icon_ink = tint.as_ref().unwrap_or(&ink);
             if s.names {
-                self.slot_text(rt, slot, i, n, &ink, fill)?;
+                self.slot_text(rt, slot, i, n, &ink, icon_ink, fill)?;
             } else {
-                self.slot_icon(rt, slot, i, n, &ink, fill)?;
+                self.slot_icon(rt, slot, i, n, icon_ink, fill)?;
             }
-        }
-        let hub = self.layout(s.hub, &self.label, 92.0, 70.0)?;
-        unsafe {
-            if s.hub_hot {
-                rt.FillEllipse(&disc(HUB_R), &brush(p.accent)?);
-            } else if p.outline {
-                rt.DrawEllipse(&disc(HUB_R - 0.5), &text, 1.0, None);
-            } else {
-                rt.FillEllipse(&disc(HUB_R), &shade(p.hub_tones(), HUB_R)?);
-            }
-            let ink = if s.hub_hot { &on_accent } else { &text };
-            rt.DrawTextLayout(pt!(-46.0, -35.0), &hub, ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
         Ok(())
     }
@@ -481,6 +627,7 @@ impl Painter {
         i: usize,
         n: usize,
         ink: &ID2D1SolidColorBrush,
+        icon_ink: &ID2D1SolidColorBrush,
         fill: u32,
     ) -> Result<()> {
         let a = std::f32::consts::TAU * i as f32 / n as f32;
@@ -509,7 +656,7 @@ impl Painter {
                 None if slot.target == Target::Do(Action::Headset) => {
                     self.earbuds(rt, (x, top + 12.0), icons::WITH_NAME, ink);
                 }
-                None => rt.DrawTextLayout(pt!(x - 15.0, top), &icon, ink, plain),
+                None => rt.DrawTextLayout(pt!(x - 15.0, top), &icon, icon_ink, plain),
             }
             rt.DrawTextLayout(pt!(x + 15.0, top), &digit, ink, plain);
             // The layout centers its text in 36 px, so shift up by half the spare room.
@@ -756,6 +903,38 @@ mod tests {
                 assert!(now >= before && now >= 4.5, "{name} {tone:06X} {now}");
             }
             assert!(a != b && c != d && p.rim() != p.plate, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_highlight_travels_the_short_way_round() {
+        // From slot 0 to 2: halfway it lights slot 1, and the ends of the trip are exact.
+        assert_eq!(glow_level(1, 8, Some(2), Some(0), 0.5), 1.0);
+        assert_eq!(glow_level(0, 8, Some(2), Some(0), 0.5), 0.0);
+        assert_eq!(glow_level(2, 8, Some(2), Some(0), 1.0), 1.0);
+        assert_eq!(glow_level(0, 8, Some(2), Some(0), 0.0), 1.0);
+        // From 0 to 7 it goes back one step, not round through 1..6.
+        assert!(glow_level(7, 8, Some(7), Some(0), 0.5) > 0.0);
+        assert_eq!(glow_level(1, 8, Some(7), Some(0), 0.5), 0.0);
+        assert_eq!(ring_steps(0, 7, 8), -1);
+        assert_eq!(ring_steps(7, 0, 8), 1);
+        // Coming from nowhere: a plain fade.
+        assert_eq!(glow_level(3, 8, Some(3), None, 0.4), 0.4);
+        assert_eq!(glow_ms(Some(0), Some(1), 8, 70.0), 70.0);
+        assert_eq!(glow_ms(Some(0), Some(3), 8, 70.0), 110.0);
+    }
+
+    #[test]
+    fn slots_come_in_around_the_wheel() {
+        // Forward: clockwise from the top; the last one is still on its way.
+        assert_eq!(slot_in(0, 8, 0.0, false), 0.0);
+        assert!(slot_in(0, 8, 40.0, false) > slot_in(1, 8, 40.0, false));
+        assert!(slot_in(1, 8, 40.0, false) > slot_in(7, 8, 40.0, false));
+        // Back: from the top the other way round, so slot 7 comes right after slot 0.
+        assert!(slot_in(7, 8, 40.0, true) > slot_in(1, 8, 40.0, true));
+        for i in 0..8 {
+            assert_eq!(slot_in(i, 8, page_in_ms(8), false), 1.0);
+            assert_eq!(slot_in(i, 8, page_in_ms(8), true), 1.0);
         }
     }
 

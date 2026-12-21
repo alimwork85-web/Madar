@@ -37,7 +37,7 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 const CLASS: PCWSTR = w!("MadarWheel");
 /// A second launch asks the first one to open the wheel.
@@ -66,6 +66,12 @@ const HOLD_MS: u32 = 200;
 const ANIMATION_MS: f32 = 120.0;
 const FADE_MS: f32 = 70.0;
 const CLOSE_MS: f32 = 75.0;
+/// The hub text crossfading to a new name.
+const HUB_MS: f32 = 90.0;
+/// A pressed slot sinking in.
+const PRESS_MS: f32 = 60.0;
+/// The hub shaking once at an error.
+const SHAKE_MS: f32 = 280.0;
 /// Pointer travel, in logical pixels, that turns a press into a drag.
 const DRAG: f32 = 20.0;
 
@@ -126,6 +132,15 @@ struct App {
     animation: Option<Instant>,
     fade: Option<(Option<usize>, Instant)>,
     closing: Option<Instant>,
+    /// A page's slots coming in around the wheel: since when, and whether it was Back.
+    page_in: Option<(Instant, bool)>,
+    /// The hub text last drawn, and the one fading out of the hub since when.
+    hub_last: String,
+    hub_was: Option<(String, Instant)>,
+    /// The left button went down on the wheel: since when.
+    press_at: Option<Instant>,
+    /// The hub shaking at an error: since when.
+    shake_at: Option<Instant>,
     /// Result of the action running on a worker thread.
     running: Option<Receiver<Result<(), String>>>,
     /// The last press on Restart Explorer.
@@ -164,19 +179,6 @@ fn cursor() -> POINT {
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };
     p
-}
-
-fn animations_on() -> bool {
-    let mut on = BOOL(1);
-    let _ = unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some((&raw mut on).cast()),
-            Default::default(),
-        )
-    };
-    on.as_bool()
 }
 
 /// Lets clicks fall through to the window below while the wheel fades out.
@@ -220,7 +222,10 @@ impl App {
         self.message = None;
         self.pressed = None;
         self.summon = None;
-        self.animation = (animate && animations_on()).then(Instant::now);
+        self.animation = animate.then(Instant::now);
+        // A new opening shows its hub text at once.
+        self.hub_last.clear();
+        self.hub_was = None;
         self.go(Page::Root);
         self.icons.request(&self.config, self.scale);
         unsafe {
@@ -291,7 +296,7 @@ impl App {
             let _ = KillTimer(Some(self.hwnd), MESSAGE);
             let _ = KillTimer(Some(self.hwnd), DEVICES);
         }
-        if soft && animations_on() {
+        if soft {
             click_through(self.hwnd, true);
             self.closing = Some(Instant::now());
             unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
@@ -324,10 +329,28 @@ impl App {
         if self.animation.is_some_and(|s| past(s, ANIMATION_MS)) {
             self.animation = None;
         }
-        if self.fade.is_some_and(|(_, s)| past(s, FADE_MS)) {
+        if self.fade.is_some_and(|(_, s)| past(s, self.fade_ms())) {
             self.fade = None;
         }
-        if self.animation.is_none() && self.fade.is_none() && self.closing.is_none() {
+        if self.page_in.is_some_and(|(s, _)| past(s, wheel::paint::page_in_ms(self.slots.len()))) {
+            self.page_in = None;
+        }
+        if self.hub_was.as_ref().is_some_and(|(_, s)| past(*s, HUB_MS)) {
+            self.hub_was = None;
+        }
+        if self.shake_at.is_some_and(|s| past(s, SHAKE_MS)) {
+            self.shake_at = None;
+        }
+        // (a held slot stays sunk in; only its sinking is drawn frame by frame)
+        let sinking = self.press_at.is_some_and(|s| !past(s, PRESS_MS + 20.0));
+        if self.animation.is_none()
+            && self.fade.is_none()
+            && self.closing.is_none()
+            && self.page_in.is_none()
+            && self.hub_was.is_none()
+            && self.shake_at.is_none()
+            && !sinking
+        {
             let _ = unsafe { KillTimer(Some(self.hwnd), ANIMATION) };
         }
         if self.visible || self.closing.is_some() {
@@ -336,6 +359,11 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
+        // Another page: its slots come in one after another, clockwise from the top (Back: the other way).
+        if self.visible && page != self.page {
+            self.page_in = Some((Instant::now(), page == Page::Root));
+            unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
+        }
         self.page = page;
         self.slots = wheel::slots(page, &self.config);
         self.hot = None;
@@ -656,7 +684,12 @@ impl App {
             (None, Some(s)) => s.label.as_str(),
             (None, None) if self.page == Page::Root => "Close",
             (None, None) => "Back",
-        };
+        }
+        .to_string();
+        if self.hub_was.as_ref().is_some_and(|(was, _)| *was == hub) {
+            self.hub_was = None;
+        }
+        self.hub_last.clone_from(&hub);
         let part = |s: Instant, ms: f32| (s.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0);
         let progress = match (self.closing, self.animation) {
             (Some(s), _) => (1.0 - part(s, CLOSE_MS)).powi(2),
@@ -665,7 +698,7 @@ impl App {
         };
         let (was_hot, glow) = self
             .fade
-            .map_or((None, 1.0), |(p, s)| (p, part(s, FADE_MS)));
+            .map_or((None, 1.0), |(p, s)| (p, 1.0 - (1.0 - part(s, self.fade_ms())).powi(2)));
         let scene = Scene {
             slots: &self.slots,
             hot: self.hot,
@@ -676,7 +709,15 @@ impl App {
                 _ => None,
             },
             names: self.config.show_names,
-            hub,
+            colored: self.config.colored_icons,
+            hub: &hub,
+            hub_was: self.hub_was.as_ref().map(|(was, s)| (was.as_str(), part(*s, HUB_MS))),
+            slots_in: self.page_in.map(|(s, back)| (s.elapsed().as_secs_f32() * 1000.0, back)),
+            press: self.press_at.map_or(1.0, |s| 1.0 - (1.0 - part(s, PRESS_MS)).powi(2)),
+            hub_dx: self.shake_at.map_or(0.0, |s| {
+                let e = part(s, SHAKE_MS);
+                5.0 * (1.0 - e) * (e * std::f32::consts::PI * 6.0).sin()
+            }),
             hub_hot: self.hub_hot && self.message.is_none(),
             palette: palette(&self.config.theme),
             progress,
@@ -745,13 +786,31 @@ impl App {
         };
         let hub_hot = h == Hit::Hub;
         if (hot, hub_hot) != (self.hot, self.hub_hot) {
-            if hot != self.hot && self.visible && animations_on() {
+            if hot != self.hot && self.visible {
                 self.fade = Some((self.hot, Instant::now()));
+                unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
+            }
+            // The hub's name for what is under the pointer crossfades to the new one.
+            if self.visible && !self.hub_last.is_empty() {
+                self.hub_was = Some((self.hub_last.clone(), Instant::now()));
                 unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
             }
             (self.hot, self.hub_hot) = (hot, hub_hot);
             self.draw();
         }
+    }
+
+    /// How long the highlight takes to reach the slot under the pointer: longer the farther round it goes.
+    fn fade_ms(&self) -> f32 {
+        let was = self.fade.and_then(|(was, _)| was);
+        wheel::paint::glow_ms(was, self.hot, self.slots.len(), FADE_MS)
+    }
+
+    /// A message that something did not work: the hub shakes once as it shows.
+    fn warn(&mut self, text: &str) {
+        self.shake_at = Some(Instant::now());
+        unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
+        self.tell(text);
     }
 
     fn tell(&mut self, text: &str) {
@@ -780,10 +839,10 @@ impl App {
             Target::Disabled => {
                 self.hot = Some(i);
                 self.hub_hot = false;
-                self.tell("Not ready");
+                self.warn("Not ready");
             }
             Target::Do(Action::AddItems) => {
-                self.close();
+                self.close_with(true);
                 // Which list, counted from 1.
                 let list = match self.page {
                     Page::MyApps => 1,
@@ -824,12 +883,12 @@ impl App {
                 }
             }
             Target::Do(Action::ScreenOff) => {
-                self.close();
+                self.close_with(true);
                 unsafe { SetTimer(Some(self.hwnd), SCREEN, SCREEN_MS, None) };
             }
             Target::Do(Action::Eclipse) => {
                 let center = self.center;
-                self.close();
+                self.close_with(true);
                 let _ = unsafe {
                     PostMessageW(
                         Some(self.hwnd),
@@ -879,13 +938,14 @@ impl App {
         };
         self.running = None;
         match result {
-            Ok(()) => self.close(),
+            // Done: the wheel fades out, as after Esc.
+            Ok(()) => self.close_with(true),
             Err(e) => {
                 // After a mark the wheel never showed; it shows to tell.
                 if !self.visible {
                     self.open(false);
                 }
-                self.tell(&e);
+                self.warn(&e);
             }
         }
     }
@@ -1147,7 +1207,7 @@ fn changed(old: &Config, new: &Config) -> Field {
         Field::Size
     } else if old.autostart != new.autostart {
         Field::Autostart
-    } else if old.show_names != new.show_names {
+    } else if old.show_names != new.show_names || old.colored_icons != new.colored_icons {
         Field::Names
     } else if old.my_apps != new.my_apps {
         Field::MyApps
@@ -1415,7 +1475,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_MOUSEWHEEL => with_app(|a| a.scroll((w.0 >> 16) as i16 as i32)),
         WM_LBUTTONDOWN => with_app(|a| {
             a.pressed = Some(a.hit(client()));
-            unsafe { SetCapture(hwnd) };
+            a.press_at = Some(Instant::now());
+            unsafe {
+                SetCapture(hwnd);
+                SetTimer(Some(hwnd), ANIMATION, 10, None);
+            }
             a.draw();
         }),
         WM_LBUTTONUP => with_app(|a| a.left_up(client())),
@@ -1571,6 +1635,11 @@ fn start(config: Config, unreadable: bool) -> windows::core::Result<()> {
         message: None,
         animation: None,
         fade: None,
+        page_in: None,
+        hub_last: String::new(),
+        hub_was: None,
+        press_at: None,
+        shake_at: None,
         closing: None,
         running: None,
         risky_pressed: None,
