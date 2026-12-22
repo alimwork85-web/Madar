@@ -699,7 +699,9 @@ fn setup(hwnd: HWND) -> bool {
     let (big, small, owned) = load_icons();
 
     let w = unsafe { build_controls(hwnd) };
-    if w.all().len() != 34 {
+    // `all` leaves out a control that could not be made: 7 alone, the list, and the rows.
+    let made = 8 + w.tabs.len() + w.buttons.len() + w.label.len() + w.error.len();
+    if w.all().len() != made {
         free(w, font, big, small, owned);
         return false;
     }
@@ -3178,5 +3180,16 @@ mod tests {
         List::System.swap(&mut c, 0, 7);
         assert!(enabled(List::System, &c, Some(0))[EDIT]);
         assert!(List::System.take(&mut c, 0).is_some());
+    }
+
+    #[test]
+    fn the_window_can_be_made() {
+        let host = Host {
+            get: Config::default,
+            apply: |_| Ok(()),
+        };
+        let hwnd = create(host).unwrap();
+        assert!(with_state(|s| s.w.tabs.len()) == Some(LISTS.len()));
+        unsafe { DestroyWindow(hwnd) }.unwrap();
     }
 }
