@@ -9,13 +9,19 @@
 </p>
 
 Madar shows a wheel of eight places at the mouse pointer: your programs, your sites, a Google search of the copied text,
-system commands, and volume and Bluetooth. It is one EXE and needs no account. Its only network calls fetch the icons of your sites, from the sites themselves.
+system commands, volume and Bluetooth, and a switch between dark and light Windows. It is one EXE and needs no account. Its only network calls fetch the icons of your sites, from the sites themselves.
 
 Developer: Ali Alhumedi.
 
+<h2><img src="assets/titles/video.svg" alt="See it move"></h2>
+
+<a href="https://x.com/AlhumediA/status/2135229634358984731"><img src="assets/demo.webp" alt="Madar 0.7.0: the wheel opens at the pointer, colored icons, Eclipse turning Windows from dark to light, a copied word opened in Google, the pages and the themes" width="100%"></a>
+
+The picture opens the full video on X. Eclipse is slowed down in it; in the app it takes about 1.5 s.
+
 <h2><img src="assets/titles/themes.svg" alt="Eight themes"></h2>
 
-![The wheel in each theme: Space Gray, Midnight, Ember, Grape, Solar, Meadow, Aqua and Porcelain](assets/themes.png)
+![The wheel in each theme: Space Gray, Midnight, Ember, Grape, Solar, Meadow, Aqua and Porcelain, with Colored icons on](assets/themes.png)
 
 <h2><img src="assets/titles/download.svg" alt="Download"></h2>
 
@@ -26,8 +32,8 @@ A `.sha256` file next to it holds its checksum.
 The interface is in English.
 
 The first start shows Welcome to Madar: your default browser, File Explorer, Terminal, Notepad, Calculator and
-Snipping Tool, those you have, each with a box; the first three are checked. Add puts the checked ones on the Apps page,
-Skip leaves the wheel empty. Either way it is asked only once.
+Snipping Tool, those you have, each with a box; the first three are checked. Add puts the checked ones in the Apps list, which has no place on the wheel since 0.6:
+Move to... in Settings takes them to My Apps. Skip leaves the lists empty. Either way it is asked only once.
 
 <h2><img src="assets/titles/opening.svg" alt="Opening the wheel"></h2>
 
@@ -45,14 +51,14 @@ Skip leaves the wheel empty. Either way it is asked only once.
 - Click a slot to open it. Click outside the wheel to close it.
 - Hold the summon button and drag, then release on a slot.
 - With Back or Forward, a quick flick needs no wheel at all: press, move toward a slot of the first page and let go
-  before resting. Google and Win Settings run at once; a folder such as Apps opens on its own page.
+  before resting. Google and Win Settings run at once; a folder such as My Apps opens on its own page.
   Resting while the button is down shows the wheel with that slot highlighted. Letting go where you pressed does nothing.
 - A digit opens the slot with that number. The number pad works too.
 - Arrows, Tab and Shift+Tab move between slots. On the Sound page Up and Down change the volume instead.
 - Enter opens the highlighted slot. With none highlighted it works like Backspace.
 - Backspace goes back from a folder, and closes the wheel at the top level.
 - Esc goes back to the first page, and closes the wheel from there. Clicking the hub works like Backspace.
-- Right-click an item in My Apps, Apps, Tools, Sites, or a custom item in System for its menu: Edit, Replace from Start, Remove.
+- Right-click an item in My Apps, Tools, Sites, or a custom item in System for its menu: Edit, Replace from Start, Remove.
   Replace from Start puts another Start menu program in the same place and is not shown for sites.
   A site has Refresh icon instead, which fetches its icon again.
   Remove asks first and takes the item off the wheel only; the program and its files stay.
@@ -68,7 +74,7 @@ Every page has eight places. At the top level, clockwise from the top:
 | Place | What it holds |
 |---|---|
 | My Apps | The programs you made, up to 8 |
-| Apps | Your other programs, up to 8 |
+| Eclipse | The switch between dark and light Windows |
 | Sites | Your web links, up to 8 |
 | Google | Google, or the results for the copied text |
 | System | Run, Task Manager, Restart Explorer, Admin Terminal, Downloads, Shut down, Restart PC, Screen off |
@@ -78,6 +84,8 @@ Every page has eight places. At the top level, clockwise from the top:
 
 While a list is not full, its next free place reads Add app or Add site and opens Settings at that list.
 All other free places stay empty and the keyboard skips them.
+
+![Three pages of the wheel: My Apps with program icons, Sites with their own icons, and Sound](assets/pages.png)
 
 ### Site icons
 
@@ -106,6 +114,17 @@ Admin Terminal opens Windows Terminal with administrator rights. Windows asks fi
 Downloads opens the Downloads folder.
 Screen off closes the wheel and turns the screens off 1 s later. The PC keeps working;
 the mouse or a key turns them on. Whether Windows then asks to sign in is a Windows setting.
+
+<h2><img src="assets/titles/eclipse.svg" alt="Eclipse"></h2>
+
+![The Eclipse switch: the moon in dark mode, the eclipse halfway, the sun in light mode](assets/eclipse.png)
+
+Eclipse opens a glass switch in the middle of the screen. A click moves the moon across the sun, and at the moment of the full
+eclipse Windows changes between dark and light, apps and taskbar together. Dragging the thumb moves the eclipse by hand,
+and letting go takes it to the nearer side. Space and Enter work like a click, and Esc or a right click closes it.
+
+The desktop wallpaper stays as it is. To change it too, put the paths of two pictures in the settings file, as
+`dark_wallpaper` and `light_wallpaper`.
 
 <h2><img src="assets/titles/google.svg" alt="Google"></h2>
 
@@ -179,7 +198,7 @@ The `MADAR_DIR` environment variable points Madar at another folder, for tests.
 
 ![Start the program: 35 ms. Show the wheel: 6 ms. Medians of 15 runs.](assets/performance.svg)
 
-Idle in the tray it used 12 MB of private memory and no measurable CPU time over 10 s.
+Idle in the tray, version 0.7.0 used 13 MB of private memory and no measurable CPU time over 40 s. The EXE is 0.87 MB.
 
 <h2><img src="assets/titles/building.svg" alt="Building"></h2>
 

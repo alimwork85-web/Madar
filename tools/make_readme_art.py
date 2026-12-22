@@ -28,6 +28,7 @@ THEMES = {
 }
 # The order of the README; one theme and one font per title.
 TITLES = [
+    ("video", "See it move", "Ember"),
     ("themes", "Eight themes", "Grape"),
     ("download", "Download", "Meadow"),
     ("opening", "Opening the wheel", "Midnight"),
@@ -35,7 +36,8 @@ TITLES = [
     ("places", "Places", "Solar"),
     ("system", "System", "Space Gray"),
     ("google", "Google", "Aqua"),
-    ("sound", "Sound & Light", "Grape"),
+    ("sound", "Sound", "Grape"),
+    ("eclipse", "Eclipse", "Solar"),
     ("settings", "Settings", "Porcelain"),
     ("file", "The settings file", "Ember"),
     ("measured", "Measured", "Midnight"),
