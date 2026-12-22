@@ -1,4 +1,4 @@
-//! Program icons for the Apps pages, and the saved icons of sites.
+//! Program icons for the My Apps, Tools and System pages, and the saved icons of sites.
 //!
 //! The shell keeps about 10 MB once it has read an icon, so a short child
 //! process (`madar --icons`) reads them and sends the pixels back.
@@ -125,7 +125,7 @@ impl Icons {
             SystemItem::App(a) => Some(a),
             SystemItem::BuiltIn(_) => None,
         });
-        let apps = c.my_apps.iter().chain(&c.apps).chain(&c.tools).chain(sys_apps);
+        let apps = c.my_apps.iter().chain(&c.tools).chain(sys_apps);
         let keys: Vec<&String> = apps.map(|a| &a.path).chain(&sites).collect();
         let size = if c.show_names { WITH_NAME } else { ALONE };
         let side = (size * scale).round() as u32;

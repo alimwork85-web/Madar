@@ -25,7 +25,7 @@ The picture opens the full video on X. Eclipse is slowed down in it; in the app 
 
 <h2><img src="assets/titles/download.svg" alt="Download"></h2>
 
-Take `Madar-v0.7.0-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
+Take `Madar-v0.7.1-windows-x64.exe` from the [latest release](https://github.com/alimwork85-web/Madar/releases/latest) and run it.
 There is no installer. The EXE is not signed yet ([Code signing policy](#code-signing-policy)), so SmartScreen may warn: More info, then Run anyway.
 A `.sha256` file next to it holds its checksum.
 
@@ -170,16 +170,14 @@ The Settings window changes the shortcut, the mouse button, the theme, the size,
 - Size is how large the wheel is: Large (the default), Medium (85%) or Small (75%). The next opening uses it.
 - Show names off draws each slot as its icon alone, without label or digit. The digits still work.
 - Colored icons (off by default) gives each icon on the main page, the Sound page and the built-in System actions its own color, with darker shades on the light themes.
-- One list shows at a time: My Apps, Apps, Tools, Sites or System.
+- One list shows at a time: My Apps, Tools, Sites or System.
 - Add asks for a name, a program path and optional arguments, or for a site a name, an http or https
   address and an optional browser. Browse picks the file; the Start menu button,
   for programs only, fills the path. Both fill an empty name, and so does the address of a site.
 - Add from Start shows the Start menu program list with a search box, Store apps included.
 - Buttons: Add, Add from Start, Edit, Remove, Move up, Move down, and Move to...
-- Move to... opens a menu of the other two lists of programs, with a full one grayed.
-  A program thus moves between My Apps, Apps and Tools. The Apps list has no place on the wheel since 0.6,
-  so move its programs to one of the other two.
-- Add from Start is off for Sites. Move to... is off for Sites and when both other lists are full.
+- Move to... moves a program between My Apps and Tools.
+- Add from Start is off for Sites. Move to... is off for Sites and when the other list is full.
 - On System, Move to... is replaced by Add system action (adds back any of the 8 built-ins) and Reset defaults.
   Built-in actions can be removed or reordered, while custom items can also be edited.
 - Each list holds at most 8 items. Changes save at once; a failing control shows its error underneath.
@@ -187,7 +185,8 @@ The Settings window changes the shortcut, the mouse button, the theme, the size,
 <h2><img src="assets/titles/file.svg" alt="The settings file"></h2>
 
 Settings live in `%APPDATA%\Madar\config.json`, or in `config.json` next to `madar.exe` when that file already exists (portable mode,
-with `icons` alongside it). A key that is missing keeps its default, so a file from an earlier version still loads.
+with `icons` alongside it). Programs of the Apps list, which the wheel stopped showing in 0.6, stay in the file under `apps`; move them to `my_apps` or `tools` there to use them.
+A key that is missing keeps its default, so a file from an earlier version still loads.
 If the file cannot be read, Madar starts with defaults and shows a warning.
 The first change then asks before replacing it, and keeps a copy next to it.
 A save that fails leaves the previous file in place.

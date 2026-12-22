@@ -369,7 +369,7 @@ impl App {
         self.hot = None;
         self.fade = None;
         self.hub_hot = false;
-        if matches!(page, Page::MyApps | Page::Apps | Page::Tools | Page::Sites) {
+        if matches!(page, Page::MyApps | Page::Tools | Page::Sites) {
             self.icons.request(&self.config, self.scale);
             self.show_icons();
         }
@@ -624,7 +624,6 @@ impl App {
         for slot in &mut self.slots {
             let key = match slot.target {
                 Target::Do(Action::MyApp(i)) => c.my_apps.get(i).map(|a| a.path.clone()),
-                Target::Do(Action::App(i)) => c.apps.get(i).map(|a| a.path.clone()),
                 Target::Do(Action::Tool(i)) => c.tools.get(i).map(|a| a.path.clone()),
                 Target::Do(Action::SystemApp(i)) => match c.system.get(i) {
                     Some(SystemItem::App(a)) => Some(a.path.clone()),
@@ -660,7 +659,6 @@ impl App {
         self.icons.collect();
         let pages = [
             Page::MyApps,
-            Page::Apps,
             Page::Tools,
             Page::Sites,
             Page::System,
@@ -846,10 +844,9 @@ impl App {
                 // Which list, counted from 1.
                 let list = match self.page {
                     Page::MyApps => 1,
-                    Page::Apps => 2,
-                    Page::Tools => 3,
-                    Page::System => 5,
-                    _ => 4,
+                    Page::Tools => 2,
+                    Page::System => 4,
+                    _ => 3,
                 };
                 let _ = unsafe {
                     PostMessageW(Some(self.hwnd), WM_OPEN_SETTINGS, WPARAM(list), LPARAM(0))
@@ -1198,8 +1195,6 @@ fn changed(old: &Config, new: &Config) -> Field {
         Field::Names
     } else if old.my_apps != new.my_apps {
         Field::MyApps
-    } else if old.apps != new.apps {
-        Field::Apps
     } else if old.tools != new.tools {
         Field::Tools
     } else if old.system != new.system {

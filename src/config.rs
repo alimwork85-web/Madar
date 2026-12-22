@@ -167,6 +167,7 @@ pub struct Config {
     /// True: built-in icons each draw in their own color.
     pub colored_icons: bool,
     pub my_apps: Vec<App>,
+    /// The Apps list of versions before 0.7.1, which the wheel no longer shows. Kept in the file so nothing is lost.
     pub apps: Vec<App>,
     pub tools: Vec<App>,
     pub sites: Vec<Site>,

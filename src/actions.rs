@@ -74,15 +74,14 @@ fn plan(action: Action, c: &Config) -> Result<Plan, String> {
         Action::Terminal => Ok(Admin {
             file: format!("{START_APPS}{TERMINAL}"),
         }),
-        Action::MyApp(i) | Action::App(i) | Action::Tool(i) | Action::SystemApp(i) => {
+        Action::MyApp(i) | Action::Tool(i) | Action::SystemApp(i) => {
             let app = match action {
-                Action::MyApp(_) => c.my_apps.get(i),
                 Action::Tool(_) => c.tools.get(i),
                 Action::SystemApp(_) => match c.system.get(i) {
                     Some(SystemItem::App(a)) => Some(a),
                     _ => None,
                 },
-                _ => c.apps.get(i),
+                _ => c.my_apps.get(i),
             }
             .ok_or("Item not found")?;
             if app.args.contains('\0') {
@@ -293,7 +292,7 @@ mod tests {
 
     fn config(apps: Vec<App>, sites: Vec<Site>) -> Config {
         Config {
-            apps,
+            my_apps: apps,
             sites,
             ..Config::default()
         }
@@ -386,7 +385,7 @@ mod tests {
         let args = "--open \"a b\" &| %PATH%";
         let c = config(vec![app(&path, args)], vec![]);
         assert_eq!(
-            plan(Action::App(0), &c).unwrap(),
+            plan(Action::MyApp(0), &c).unwrap(),
             Plan::Shell {
                 file: path,
                 args: args.to_string(),
@@ -398,7 +397,7 @@ mod tests {
 
     #[test]
     fn my_apps_is_its_own_list() {
-        let mut c = config(vec![app("shell:AppsFolder\\other", "")], vec![]);
+        let mut c = config(vec![], vec![]);
         assert_eq!(err(Action::MyApp(0), &c), "Item not found");
         c.my_apps = vec![app("shell:AppsFolder\\mine", "")];
         let Plan::Shell { file, .. } = plan(Action::MyApp(0), &c).unwrap() else {
@@ -418,7 +417,7 @@ mod tests {
         let path = "shell:AppsFolder\\Some.App_x!App";
         let c = config(vec![app(path, "")], vec![site("https://a.b", None)]);
         assert_eq!(
-            plan(Action::App(0), &c).unwrap(),
+            plan(Action::MyApp(0), &c).unwrap(),
             Plan::Shell {
                 file: path.to_string(),
                 args: String::new(),
@@ -450,11 +449,11 @@ mod tests {
             vec![],
         );
         assert!(matches!(
-            plan(Action::App(0), &c).unwrap(),
+            plan(Action::MyApp(0), &c).unwrap(),
             Plan::Shell { .. }
         ));
         assert!(matches!(
-            plan(Action::App(1), &c).unwrap(),
+            plan(Action::MyApp(1), &c).unwrap(),
             Plan::Shell { .. }
         ));
         fs::remove_dir_all(&dir).unwrap();
@@ -470,7 +469,7 @@ mod tests {
         let path = exe.to_string_lossy().into_owned();
         let c = config(vec![app(&path, "")], vec![]);
         assert_eq!(
-            plan(Action::App(0), &c).unwrap(),
+            plan(Action::MyApp(0), &c).unwrap(),
             Plan::Shell {
                 file: path,
                 args: String::new(),
@@ -504,7 +503,7 @@ mod tests {
         ];
         for (path, want) in cases {
             let c = config(vec![app(&path, "")], vec![]);
-            assert_eq!(err(Action::App(0), &c), want, "{path}");
+            assert_eq!(err(Action::MyApp(0), &c), want, "{path}");
         }
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -515,7 +514,7 @@ mod tests {
         let exe = dir.join("a.exe");
         file(&exe);
         let c = config(vec![app(&exe.to_string_lossy(), "x\0y")], vec![]);
-        assert!(err(Action::App(0), &c).contains("Invalid"));
+        assert!(err(Action::MyApp(0), &c).contains("Invalid"));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -591,7 +590,7 @@ mod tests {
     #[test]
     fn missing_items_and_add_slot_are_errors() {
         let c = Config::default();
-        assert_eq!(err(Action::App(0), &c), "Item not found");
+        assert_eq!(err(Action::MyApp(0), &c), "Item not found");
         assert_eq!(err(Action::Site(3), &c), "Item not found");
         assert_eq!(err(Action::SystemApp(0), &c), "Item not found");
         assert_eq!(err(Action::SystemApp(99), &c), "Item not found");

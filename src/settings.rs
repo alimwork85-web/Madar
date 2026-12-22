@@ -35,7 +35,6 @@ pub enum Field {
     Autostart,
     Names,
     MyApps,
-    Apps,
     Tools,
     Sites,
     System,
@@ -51,7 +50,7 @@ impl Field {
             Self::Autostart => 4,
             Self::Names => 5,
             // One list is shown at a time.
-            Self::MyApps | Self::Apps | Self::Tools | Self::Sites | Self::System => 6,
+            Self::MyApps | Self::Tools | Self::Sites | Self::System => 6,
         }
     }
 }
@@ -110,7 +109,7 @@ const ID_NAMES: u16 = 104;
 const ID_SIZE: u16 = 105;
 const ID_COLORED: u16 = 106;
 const TAB_ID: u16 = 110;
-const TAB_TEXT: [&str; 5] = ["M&y Apps", "A&pps", "Too&ls", "S&ites", "&System"];
+const TAB_TEXT: [&str; 4] = ["M&y Apps", "Too&ls", "S&ites", "&System"];
 const ITEMS_ID: u16 = 120;
 const BUTTONS: u16 = 200;
 const BUTTON_TEXT: [&str; 9] = [
@@ -180,7 +179,7 @@ struct Widgets {
     autostart: HWND,
     names: HWND,
     colored: HWND,
-    tabs: [HWND; 5],
+    tabs: [HWND; 4],
     items: HWND,
     buttons: [HWND; 9],
     label: [HWND; 5],
@@ -1584,15 +1583,13 @@ fn add_from_start(owner: HWND, host: Host, list: List) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum List {
     MyApps,
-    Apps,
     Tools,
     Sites,
     System,
 }
 
-pub const LISTS: [List; 5] = [
+pub const LISTS: [List; 4] = [
     List::MyApps,
-    List::Apps,
     List::Tools,
     List::Sites,
     List::System,
@@ -1603,7 +1600,6 @@ impl List {
     pub fn item(target: Target) -> Option<(Self, usize)> {
         match target {
             Target::Do(Action::MyApp(i)) => Some((Self::MyApps, i)),
-            Target::Do(Action::App(i)) => Some((Self::Apps, i)),
             Target::Do(Action::Tool(i)) => Some((Self::Tools, i)),
             Target::Do(Action::SystemApp(i)) => Some((Self::System, i)),
             Target::Do(Action::Site(i)) => Some((Self::Sites, i)),
@@ -1614,7 +1610,6 @@ impl List {
     fn field(self) -> Field {
         match self {
             Self::MyApps => Field::MyApps,
-            Self::Apps => Field::Apps,
             Self::Tools => Field::Tools,
             Self::Sites => Field::Sites,
             Self::System => Field::System,
@@ -1625,7 +1620,6 @@ impl List {
         let names = |apps: &[App]| apps.iter().map(|a| a.label.clone()).collect();
         match self {
             Self::MyApps => names(&c.my_apps),
-            Self::Apps => names(&c.apps),
             Self::Tools => names(&c.tools),
             Self::Sites => c.sites.iter().map(|s| s.label.clone()).collect(),
             Self::System => c.system.iter().map(|i| i.label().to_string()).collect(),
@@ -1635,7 +1629,6 @@ impl List {
     fn len(self, c: &Config) -> usize {
         match self {
             Self::MyApps => c.my_apps.len(),
-            Self::Apps => c.apps.len(),
             Self::Tools => c.tools.len(),
             Self::Sites => c.sites.len(),
             Self::System => c.system.len(),
@@ -1654,7 +1647,6 @@ impl List {
         let of = |a: &App| [a.label.clone(), a.path.clone(), a.args.clone()];
         match self {
             Self::MyApps => c.my_apps.get(index).map(of),
-            Self::Apps => c.apps.get(index).map(of),
             Self::Tools => c.tools.get(index).map(of),
             Self::System => match c.system.get(index) {
                 Some(SystemItem::App(a)) => Some(of(a)),
@@ -1680,7 +1672,6 @@ impl List {
         }
         match (self, made) {
             (Self::MyApps, Made::App(a)) => set(&mut c.my_apps, index, a),
-            (Self::Apps, Made::App(a)) => set(&mut c.apps, index, a),
             (Self::Tools, Made::App(a)) => set(&mut c.tools, index, a),
             (Self::System, Made::App(a)) => set(&mut c.system, index, SystemItem::App(a)),
             (Self::Sites, Made::Site(s)) => set(&mut c.sites, index, s),
@@ -1692,7 +1683,6 @@ impl List {
     fn take(self, c: &mut Config, index: usize) -> Option<Made> {
         (index < self.len(c)).then(|| match self {
             Self::MyApps => Some(Made::App(c.my_apps.remove(index))),
-            Self::Apps => Some(Made::App(c.apps.remove(index))),
             Self::Tools => Some(Made::App(c.tools.remove(index))),
             Self::System => match c.system.remove(index) {
                 SystemItem::App(a) => Some(Made::App(a)),
@@ -1706,7 +1696,6 @@ impl List {
         if a.max(b) < self.len(c) {
             match self {
                 Self::MyApps => c.my_apps.swap(a, b),
-                Self::Apps => c.apps.swap(a, b),
                 Self::Tools => c.tools.swap(a, b),
                 Self::System => c.system.swap(a, b),
                 Self::Sites => c.sites.swap(a, b),
@@ -1714,7 +1703,7 @@ impl List {
         }
     }
 
-    /// Where Move to can send an item: the other lists of programs.
+    /// Where Move to can send an item: the other list of programs.
     fn others(self) -> impl Iterator<Item = Self> {
         (LISTS.into_iter()).filter(move |&l| {
             !matches!(self, Self::Sites | Self::System)
@@ -2352,7 +2341,7 @@ fn form_ok() {
     // A second OK must not leave the previous round's errors on screen.
     with_form(|f| f.errors = Default::default());
     let checked = match list {
-        List::MyApps | List::Apps | List::Tools | List::System => {
+        List::MyApps | List::Tools | List::System => {
             check_app(&texts[0], &texts[1], &texts[2]).map(Made::App)
         }
         List::Sites => check_site(&texts[0], &texts[1], &texts[2]).map(Made::Site),
@@ -3098,7 +3087,6 @@ mod tests {
         };
         let c = Config {
             my_apps: vec![app("a"), app("b")],
-            apps: vec![app("c")],
             tools: vec![app("d"); MAX_ITEMS],
             sites: vec![Site {
                 label: "e".into(),
@@ -3114,8 +3102,8 @@ mod tests {
                     .all(|s| List::item(s.target).is_none())
             );
         }
-        let folders = [Page::MyApps, Page::Apps, Page::Tools, Page::Sites];
-        for (page, list) in folders.into_iter().zip([List::MyApps, List::Apps, List::Tools, List::Sites]) {
+        let folders = [Page::MyApps, Page::Tools, Page::Sites];
+        for (page, list) in folders.into_iter().zip([List::MyApps, List::Tools, List::Sites]) {
             let slots = slots(page, &c);
             assert_eq!(slots.len(), MAX_ITEMS);
             for (i, slot) in slots.iter().enumerate() {
@@ -3152,26 +3140,26 @@ mod tests {
         );
         assert!(enabled(List::MyApps, &c, Some(0))[MOVE]);
         let made = List::MyApps.take(&mut c, 0).unwrap();
-        List::Apps.put(&mut c, 0, made);
+        List::Tools.put(&mut c, 0, made);
         assert_eq!(List::MyApps.labels(&c), ["b"]);
-        assert_eq!(List::Apps.labels(&c), ["a"]);
-        assert!(List::Apps.take(&mut c, 5).is_none());
+        assert_eq!(List::Tools.labels(&c), ["a"]);
+        assert!(List::Tools.take(&mut c, 5).is_none());
         // A site never lands in a list of programs.
         List::Sites.put(&mut c, 0, Made::App(app("x")));
         assert!(c.sites.is_empty());
-        c.apps = vec![app("z"); MAX_ITEMS];
-        assert!(enabled(List::MyApps, &c, Some(0))[MOVE]);
-        assert!(!enabled(List::Apps, &c, Some(0))[ADD]);
+        c.tools = vec![app("z"); MAX_ITEMS];
+        assert!(!enabled(List::MyApps, &c, Some(0))[MOVE]);
+        assert!(!enabled(List::Tools, &c, Some(0))[ADD]);
         assert!(!enabled(List::Sites, &c, None)[START]);
-        List::Apps.swap(&mut c, 0, 99);
-        // One of the two targets is full, then both.
+        List::Tools.swap(&mut c, 0, 99);
+        // The only target has room, then is full.
         c.tools = vec![app("t")];
         assert!(enabled(List::Tools, &c, Some(0))[MOVE]);
         c.my_apps = vec![app("m"); MAX_ITEMS];
         assert!(!enabled(List::Tools, &c, Some(0))[MOVE]);
         assert!(enabled(List::Tools, &c, Some(0))[ADD]);
         let to: Vec<_> = List::Tools.others().collect();
-        assert_eq!(to, [List::MyApps, List::Apps]);
+        assert_eq!(to, [List::MyApps]);
         assert_eq!(List::Sites.others().count(), 0);
         assert_eq!(List::System.others().count(), 0);
 

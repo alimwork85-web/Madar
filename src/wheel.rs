@@ -26,7 +26,6 @@ pub enum Page {
     Root,
     System,
     MyApps,
-    Apps,
     Tools,
     Sites,
     Sound,
@@ -44,7 +43,6 @@ pub enum Action {
     RestartExplorer,
     Settings,
     MyApp(usize),
-    App(usize),
     Tool(usize),
     SystemApp(usize),
     Site(usize),
@@ -180,12 +178,6 @@ pub fn slots(page: Page, c: &Config) -> Vec<Slot> {
         Page::MyApps => folder(
             (c.my_apps.iter().enumerate())
                 .map(|(i, a)| slot(&a.label, '\u{ECAA}', Do(MyApp(i))))
-                .collect(),
-            "Add app",
-        ),
-        Page::Apps => folder(
-            (c.apps.iter().enumerate())
-                .map(|(i, a)| slot(&a.label, '\u{ECAA}', Do(App(i))))
                 .collect(),
             "Add app",
         ),
@@ -398,7 +390,7 @@ mod tests {
         assert_eq!(custom_sys[3].target, Target::Empty);
         assert_eq!(slots(Page::Sound, &c).len(), 8);
         assert_eq!(
-            slots(Page::Apps, &c)[0].target,
+            slots(Page::MyApps, &c)[0].target,
             Target::Do(Action::AddItems)
         );
         c.my_apps.push(crate::config::App {
@@ -409,7 +401,7 @@ mod tests {
         let mine = slots(Page::MyApps, &c);
         assert_eq!(mine[0].target, Target::Do(Action::MyApp(0)));
         assert_eq!(
-            slots(Page::Apps, &c)[0].target,
+            slots(Page::Tools, &c)[0].target,
             Target::Do(Action::AddItems)
         );
         let sound = slots(Page::Sound, &c);
