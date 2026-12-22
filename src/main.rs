@@ -1143,26 +1143,13 @@ fn settings_path() -> PathBuf {
     )
 }
 
-/// The first start offers programs, so that the wheel does not open empty.
+/// The first start says how to open the wheel.
 fn welcome() {
-    let old = current_config();
-    let chosen = settings::welcome::ask(&old.theme, &old.hotkey).unwrap_or_default();
-    let mut new = old.clone();
-    new.apps = (chosen.into_iter())
-        .map(|e| config::App {
-            label: e.name,
-            path: e.path,
-            args: String::new(),
-        })
-        .collect();
-    // Saved also when nothing was chosen, so that this is asked only once.
-    let result = if new == old {
-        config::save(&settings_path(), &old).map_err(|e| format!("Could not save: {e}"))
-    } else {
-        apply_config(new).map_err(|p| p.text)
-    };
-    if let Err(e) = result {
-        warn(&e);
+    let c = current_config();
+    let _ = settings::welcome::show(&c.theme, &c.hotkey);
+    // Saved so that this shows only once.
+    if let Err(e) = config::save(&settings_path(), &c) {
+        warn(&format!("Could not save: {e}"));
     }
 }
 

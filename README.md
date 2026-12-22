@@ -31,9 +31,7 @@ A `.sha256` file next to it holds its checksum.
 
 The interface is in English.
 
-The first start shows Welcome to Madar: your default browser, File Explorer, Terminal, Notepad, Calculator and
-Snipping Tool, those you have, each with a box; the first three are checked. Add puts the checked ones in the Apps list, which has no place on the wheel since 0.6:
-Move to... in Settings takes them to My Apps. Skip leaves the lists empty. Either way it is asked only once.
+The first start shows Welcome to Madar once: how to open the wheel, and where to add your programs and sites.
 
 <h2><img src="assets/titles/opening.svg" alt="Opening the wheel"></h2>
 
@@ -179,7 +177,8 @@ The Settings window changes the shortcut, the mouse button, the theme, the size,
 - Add from Start shows the Start menu program list with a search box, Store apps included.
 - Buttons: Add, Add from Start, Edit, Remove, Move up, Move down, and Move to...
 - Move to... opens a menu of the other two lists of programs, with a full one grayed.
-  A program thus moves between My Apps, Apps and Tools.
+  A program thus moves between My Apps, Apps and Tools. The Apps list has no place on the wheel since 0.6,
+  so move its programs to one of the other two.
 - Add from Start is off for Sites. Move to... is off for Sites and when both other lists are full.
 - On System, Move to... is replaced by Add system action (adds back any of the 8 built-ins) and Reset defaults.
   Built-in actions can be removed or reordered, while custom items can also be edited.
