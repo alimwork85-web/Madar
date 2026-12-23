@@ -11,7 +11,7 @@ pub mod welcome;
 
 use crate::actions;
 use crate::config::{self, App, Config, Mouse, Site, Size, SystemAction, SystemItem, THEMES};
-use crate::wheel::{Action, Target};
+use crate::wheel::{Action, Page, Target};
 use std::cell::{Cell, RefCell};
 use std::mem::replace;
 use std::path::Path;
@@ -330,6 +330,18 @@ pub fn change(host: Host, list: List, index: usize, what: Change) -> windows::co
         }
     }
     Ok(())
+}
+
+/// An Add or Edit window, a picker or a question is open; it remembers its item by place.
+pub fn is_editing() -> bool {
+    with_state(|s| s.hwnd).is_some_and(|hwnd| unsafe { GetLastActivePopup(hwnd) } != hwnd)
+}
+
+/// Shows an item's new place, given to it on the wheel. The chosen item stays chosen.
+pub fn reordered(list: List, from: usize, to: usize) {
+    if let Some(items) = with_state(|s| (s.list == list).then_some(s.w.items)).flatten() {
+        refresh(list_sel(items).map(|i| crate::wheel::moved(i, from, to)));
+    }
 }
 
 pub fn is_open() -> bool {
@@ -1609,6 +1621,17 @@ impl List {
         }
     }
 
+    /// The list behind a page of the wheel.
+    pub fn of(page: Page) -> Option<Self> {
+        match page {
+            Page::MyApps => Some(Self::MyApps),
+            Page::Tools => Some(Self::Tools),
+            Page::Sites => Some(Self::Sites),
+            Page::System => Some(Self::System),
+            Page::Root | Page::Sound => None,
+        }
+    }
+
     fn field(self) -> Field {
         match self {
             Self::MyApps => Field::MyApps,
@@ -1628,7 +1651,7 @@ impl List {
         }
     }
 
-    fn len(self, c: &Config) -> usize {
+    pub fn len(self, c: &Config) -> usize {
         match self {
             Self::MyApps => c.my_apps.len(),
             Self::Tools => c.tools.len(),
@@ -1702,6 +1725,22 @@ impl List {
                 Self::System => c.system.swap(a, b),
                 Self::Sites => c.sites.swap(a, b),
             }
+        }
+    }
+
+    /// Moves an item to another place; those between make room.
+    pub fn shift(self, c: &mut Config, from: usize, to: usize) {
+        fn go<T>(items: &mut Vec<T>, from: usize, to: usize) {
+            if from.max(to) < items.len() {
+                let item = items.remove(from);
+                items.insert(to, item);
+            }
+        }
+        match self {
+            Self::MyApps => go(&mut c.my_apps, from, to),
+            Self::Tools => go(&mut c.tools, from, to),
+            Self::System => go(&mut c.system, from, to),
+            Self::Sites => go(&mut c.sites, from, to),
         }
     }
 

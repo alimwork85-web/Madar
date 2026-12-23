@@ -1,6 +1,7 @@
 //! The wheel: pages, slots, hit testing and placement. Drawing is in `paint`.
 
 pub mod paint;
+pub mod ring;
 
 use crate::audio::output::Device;
 use crate::config::{Config, SystemAction, SystemItem};
@@ -251,6 +252,36 @@ pub fn slot_at_angle(dx: f32, dy: f32, n: usize) -> usize {
     (from_top / step).round().rem_euclid(n as f32) as usize
 }
 
+/// Where an offset from the center points, in slots clockwise from the top: 0 to `n`.
+pub fn turn_at(dx: f32, dy: f32, n: usize) -> f32 {
+    (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.0) * n as f32
+}
+
+/// `turn` counted so that it lies within half a round of `to`.
+pub fn near(turn: f32, to: f32, n: usize) -> f32 {
+    let half = n as f32 / 2.0;
+    (turn - to + half).rem_euclid(n as f32) - half + to
+}
+
+/// The place closest to `turn` among the first `count` of `n`.
+pub fn nearest_place(turn: f32, count: usize, n: usize) -> usize {
+    let away = |i: usize| (near(turn, i as f32, n) - i as f32).abs();
+    (0..count).min_by(|&a, &b| away(a).total_cmp(&away(b))).unwrap_or(0)
+}
+
+/// Where item `i` goes when the one at `from` moves to `to`.
+pub fn moved(i: usize, from: usize, to: usize) -> usize {
+    if i == from {
+        to
+    } else if from < i && i <= to {
+        i - 1
+    } else if to <= i && i < from {
+        i + 1
+    } else {
+        i
+    }
+}
+
 /// What lies under an offset from the center, in logical pixels.
 pub fn hit(dx: f32, dy: f32, n: usize) -> Hit {
     match dx.hypot(dy) {
@@ -300,6 +331,27 @@ mod tests {
         assert_eq!(at(-26.5), 6);
         assert_eq!(at(180.5), 4);
         assert_eq!(at(179.5), 3);
+    }
+
+    #[test]
+    fn moving_an_item_makes_room() {
+        let after = |from, to| (0..5).map(|i| moved(i, from, to)).collect::<Vec<_>>();
+        assert_eq!(after(1, 3), [0, 3, 1, 2, 4]);
+        assert_eq!(after(3, 0), [1, 2, 3, 0, 4]);
+        assert_eq!(after(2, 2), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_dragged_item_stays_among_the_items() {
+        assert_eq!(turn_at(1.0, 0.0, 8), 2.0);
+        assert_eq!(turn_at(-1.0, 0.0, 8), 6.0);
+        assert_eq!(near(7.5, 0.0, 8), -0.5);
+        assert_eq!(near(0.5, 7.0, 8), 8.5);
+        // Three items: past them the nearer end is the place.
+        assert_eq!(nearest_place(1.2, 3, 8), 1);
+        assert_eq!(nearest_place(4.0, 3, 8), 2);
+        assert_eq!(nearest_place(7.0, 3, 8), 0);
+        assert_eq!(nearest_place(7.6, 8, 8), 0);
     }
 
     #[test]

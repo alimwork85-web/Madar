@@ -12,28 +12,29 @@ use paint::{
     CARD_H, CARD_W, DURATION_SEC, EclipsePainter, MIDPOINT_SEC, THUMB_R, THUMB_TRAVEL, TRACK_H,
     TRACK_W, t_from_pos_norm, thumb_pos_norm, thumb_x,
 };
+use crate::motion::{Frames, WM_FRAME};
 use std::cell::RefCell;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SPACE,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
 const CLASS: PCWSTR = w!("MadarEclipse");
-const TIMER_FRAME: usize = 1;
-const FRAME_MS: u32 = 16;
+/// Closes the window a moment after a choice.
+const TIMER_HIDE: usize = 1;
+const AUTO_HIDE_MS: u32 = 750;
 
 const OPEN_MS: f32 = 150.0;
 const CLOSE_MS: f32 = 170.0;
 /// Full dark <-> light choreography duration (~1.55s: smooth glide, brief dwell at totality, glide out).
 const TOGGLE_MS: f32 = 1550.0;
 const MIDPOINT_T: f32 = MIDPOINT_SEC / DURATION_SEC;
-const AUTO_HIDE_AFTER: Duration = Duration::from_millis(750);
 const DRAG_THRESHOLD: f32 = 6.0;
 
 #[derive(Clone, Copy)]
@@ -51,6 +52,7 @@ enum Anim {
 
 struct State {
     hwnd: HWND,
+    frames: Frames,
     painter: EclipsePainter,
     center: POINT,
     scale: f32,
@@ -62,8 +64,10 @@ struct State {
     anim: Anim,
     opening: Option<Instant>,
     closing: Option<Instant>,
-    auto_hide_at: Option<Instant>,
     dragging: bool,
+    /// Space or Enter was down when the window opened, as after Enter on the wheel;
+    /// until it is let go it is not a press here.
+    key_held: bool,
     drag_moved: bool,
     drag_start_x: f32,
     drag_start_pos: f32,
@@ -120,6 +124,7 @@ fn create_state() -> windows::core::Result<State> {
         let painter = EclipsePainter::new()?;
         Ok(State {
             hwnd,
+            frames: Frames::new(hwnd),
             painter,
             center: POINT::default(),
             scale: 1.0,
@@ -129,8 +134,8 @@ fn create_state() -> windows::core::Result<State> {
             anim: Anim::Idle,
             opening: None,
             closing: None,
-            auto_hide_at: None,
             dragging: false,
+            key_held: false,
             drag_moved: false,
             drag_start_x: 0.0,
             drag_start_pos: 1.0,
@@ -186,16 +191,44 @@ impl State {
         self.anim = Anim::Idle;
         self.opening = Some(Instant::now());
         self.closing = None;
-        self.auto_hide_at = None;
+        self.stop_hiding();
         self.dragging = false;
         self.drag_moved = false;
+        self.key_held = key_down();
         self.visible = true;
 
         self.draw();
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetForegroundWindow(self.hwnd);
-            SetTimer(Some(self.hwnd), TIMER_FRAME, FRAME_MS, None);
+        }
+        self.frames.run();
+    }
+
+    fn stop_hiding(&self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_HIDE) };
+    }
+
+    /// Leaving for another window does not undo a choice whose eclipse is still under way.
+    fn leave(&mut self) {
+        if let Anim::Glide { to, .. } = self.anim
+            && self.visible
+            && self.closing.is_none()
+        {
+            self.anim = Anim::Idle;
+            self.apply_os_theme(to >= MIDPOINT_T);
+        }
+        self.begin_close();
+    }
+
+    fn on_key(&mut self, vk: VIRTUAL_KEY, repeat: bool) {
+        if repeat {
+            return;
+        }
+        if vk == VK_ESCAPE {
+            self.begin_close();
+        } else if (vk == VK_SPACE || vk == VK_RETURN) && !self.key_held {
+            self.toggle(true);
         }
     }
 
@@ -205,25 +238,21 @@ impl State {
         }
         self.closing = Some(Instant::now());
         self.opening = None;
-        self.auto_hide_at = None;
+        self.stop_hiding();
         self.dragging = false;
-        unsafe {
-            let _ = ReleaseCapture();
-            SetTimer(Some(self.hwnd), TIMER_FRAME, FRAME_MS, None);
-        }
+        let _ = unsafe { ReleaseCapture() };
+        self.frames.run();
     }
 
     fn hide_now(&mut self) {
         self.visible = false;
         self.opening = None;
         self.closing = None;
-        self.auto_hide_at = None;
+        self.stop_hiding();
         self.anim = Anim::Idle;
         self.dragging = false;
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), TIMER_FRAME);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
+        self.frames.stop();
+        let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
     }
 
     /// Linear time progression: `paint::thumb_pos_norm(t)` already carries the two-stage ease + totality dwell.
@@ -234,7 +263,7 @@ impl State {
 
     fn start_glide(&mut self, to: f32, duration_ms: f32, auto_hide: bool) {
         self.closing = None;
-        self.auto_hide_at = None;
+        self.stop_hiding();
         self.anim = Anim::Glide {
             from: self.t,
             to,
@@ -242,12 +271,15 @@ impl State {
             duration_ms: duration_ms.max(120.0),
             auto_hide,
         };
-        unsafe { SetTimer(Some(self.hwnd), TIMER_FRAME, FRAME_MS, None) };
+        self.frames.run();
     }
 
     /// Fires Windows OS theme + wallpaper switch right at totality (`MIDPOINT_T`).
     fn maybe_apply_os_theme(&mut self) {
-        let want_light = self.t >= MIDPOINT_T;
+        self.apply_os_theme(self.t >= MIDPOINT_T);
+    }
+
+    fn apply_os_theme(&mut self, want_light: bool) {
         if want_light == self.applied_light {
             return;
         }
@@ -263,13 +295,15 @@ impl State {
         if !self.visible {
             return;
         }
-        let mut keep_timer = false;
+        let mut moving = false;
+        // A key let go before this window had the keyboard sends it no message.
+        self.key_held = self.key_held && key_down();
 
         if let Some(started) = self.opening {
             if started.elapsed().as_secs_f32() * 1000.0 >= OPEN_MS {
                 self.opening = None;
             } else {
-                keep_timer = true;
+                moving = true;
             }
         }
 
@@ -288,20 +322,10 @@ impl State {
                 self.t = to;
                 self.anim = Anim::Idle;
                 if auto_hide {
-                    self.auto_hide_at = Some(Instant::now() + AUTO_HIDE_AFTER);
-                    keep_timer = true;
+                    unsafe { SetTimer(Some(self.hwnd), TIMER_HIDE, AUTO_HIDE_MS, None) };
                 }
             } else {
-                keep_timer = true;
-            }
-        }
-
-        if let Some(when) = self.auto_hide_at {
-            if Instant::now() >= when {
-                self.begin_close();
-                keep_timer = true;
-            } else {
-                keep_timer = true;
+                moving = true;
             }
         }
 
@@ -310,13 +334,13 @@ impl State {
                 self.hide_now();
                 return;
             }
-            keep_timer = true;
+            moving = true;
         }
 
         self.draw();
 
-        if !keep_timer && !self.dragging {
-            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_FRAME) };
+        if !moving {
+            self.frames.stop();
         }
     }
 
@@ -358,7 +382,7 @@ impl State {
     fn on_lbutton_down(&mut self, lparam: LPARAM) {
         let (lx, ly) = self.local_pt(lparam);
         if !Self::in_card(lx, ly) {
-            self.begin_close();
+            self.leave();
             return;
         }
         if Self::in_track(lx, ly) {
@@ -367,11 +391,8 @@ impl State {
             self.drag_start_x = lx;
             self.drag_start_pos = thumb_pos_norm(self.t);
             self.anim = Anim::Idle;
-            self.auto_hide_at = None;
-            unsafe {
-                SetCapture(self.hwnd);
-                SetTimer(Some(self.hwnd), TIMER_FRAME, FRAME_MS, None);
-            }
+            self.stop_hiding();
+            unsafe { SetCapture(self.hwnd) };
         }
     }
 
@@ -389,7 +410,8 @@ impl State {
             let next_pos = (self.drag_start_pos + dx / THUMB_TRAVEL).clamp(-1.0, 1.0);
             self.t = t_from_pos_norm(next_pos);
             self.maybe_apply_os_theme();
-            self.draw();
+            // Drawn with the next refresh, however often the mouse reports.
+            self.frames.run();
         }
     }
 
@@ -428,6 +450,10 @@ impl State {
     }
 }
 
+fn key_down() -> bool {
+    [VK_SPACE, VK_RETURN].iter().any(|vk| unsafe { GetAsyncKeyState(vk.0 as i32) } < 0)
+}
+
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -435,8 +461,12 @@ unsafe extern "system" fn wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
-        WM_TIMER if wparam.0 == TIMER_FRAME => {
+        WM_FRAME => {
             with_state(State::tick);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_HIDE => {
+            with_state(State::begin_close);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
@@ -456,16 +486,16 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            let vk = VIRTUAL_KEY(wparam.0 as u16);
-            if vk == VK_ESCAPE {
-                with_state(State::begin_close);
-            } else if vk == VK_SPACE || vk == VK_RETURN {
-                with_state(|s| s.toggle(true));
-            }
+            // Bit 30: the key was down already.
+            with_state(|s| s.on_key(VIRTUAL_KEY(wparam.0 as u16), lparam.0 >> 30 & 1 == 1));
+            LRESULT(0)
+        }
+        WM_KEYUP => {
+            with_state(|s| s.key_held = false);
             LRESULT(0)
         }
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
-            with_state(State::begin_close);
+            with_state(State::leave);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -475,6 +505,58 @@ unsafe extern "system" fn wnd_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(vk: VIRTUAL_KEY, repeat: bool) {
+        let hwnd = with_state(|s| s.hwnd).unwrap();
+        let l = LPARAM(1 | (repeat as isize) << 30);
+        unsafe { SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(vk.0 as usize)), Some(l)) };
+    }
+
+    /// Where the thumb is going, if it moves.
+    fn going() -> Option<f32> {
+        with_state(|s| match s.anim {
+            Anim::Glide { to, .. } => Some(to),
+            Anim::Idle => None,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_held_key_toggles_once() {
+        crate::app_tests::hide_thread();
+        open(POINT { x: 800, y: 500 }, None, None);
+        with_state(|s| s.t = 0.0);
+        key(VK_SPACE, false);
+        assert_eq!(going(), Some(1.0));
+        // As if past the middle: a second toggle would turn back.
+        with_state(|s| s.t = 0.9);
+        key(VK_SPACE, true);
+        key(VK_RETURN, true);
+        assert_eq!(going(), Some(1.0));
+        key(VK_SPACE, false);
+        assert_eq!(going(), Some(0.0));
+        // Enter still down from the wheel is no press here until it is let go.
+        with_state(|s| (s.t, s.anim, s.key_held) = (0.0, Anim::Idle, true));
+        key(VK_RETURN, false);
+        assert_eq!(going(), None);
+        let hwnd = with_state(|s| s.hwnd).unwrap();
+        unsafe { SendMessageW(hwnd, WM_KEYUP, Some(WPARAM(VK_RETURN.0 as usize)), None) };
+        key(VK_RETURN, false);
+        assert_eq!(going(), Some(1.0));
+    }
+
+    #[test]
+    fn leaving_keeps_the_chosen_theme() {
+        crate::app_tests::hide_thread();
+        open(POINT { x: 800, y: 500 }, None, None);
+        with_state(|s| (s.t, s.applied_light) = (0.0, false));
+        key(VK_SPACE, false);
+        let hwnd = with_state(|s| s.hwnd).unwrap();
+        unsafe { SendMessageW(hwnd, WM_ACTIVATE, Some(WPARAM(WA_INACTIVE as usize)), None) };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        with_state(State::tick);
+        assert_eq!(with_state(|s| (s.visible, s.applied_light)), Some((false, true)));
+    }
 
     #[test]
     fn dwell_holds_thumb_at_center() {

@@ -25,8 +25,14 @@ pub fn texts(action: Action) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Whether the hub's `text` asks for the second press.
+pub fn asks(text: &str) -> bool {
+    let all = [Action::RestartExplorer, Action::ShutDown, Action::RestartPc];
+    all.into_iter().filter_map(texts).any(|(question, _)| question == text)
+}
+
 /// Repeats of a held key and double clicks are not a second press.
-const LOCK: Duration = Duration::from_secs(1);
+pub const LOCK: Duration = Duration::from_secs(1);
 const SHELL_TIME: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(50);
 

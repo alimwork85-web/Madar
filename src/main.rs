@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod actions;
+#[cfg(test)]
+mod app_tests;
 mod audio;
 mod autostart;
 mod bluetooth;
@@ -9,6 +11,7 @@ mod eclipse;
 mod favicon;
 mod icons;
 mod maintenance;
+mod motion;
 mod power;
 mod search;
 mod settings;
@@ -19,6 +22,7 @@ mod wheel;
 use audio::output::{Device, Headset};
 use audio::{Audio, Order, Volume};
 use config::{Config, Mouse, SystemItem};
+use motion::{Frames, Glide};
 use settings::{Change, Field, List, Problem};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,7 +30,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 use tray::Tray;
 use trigger::{MouseHook, unpack};
-use wheel::paint::{Painter, Scene, palette};
+use wheel::paint::{Chosen, Painter, Scene, palette};
+use wheel::ring::Ring;
 use wheel::{Action, Hit, Page, Slot, Target};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -50,8 +55,9 @@ const WM_OPEN_SETTINGS: u32 = WM_APP + 12;
 const WM_OPEN_ECLIPSE: u32 = WM_APP + 50;
 const SUMMON_KEY: i32 = 1;
 const FIRST_WHEEL_KEY: i32 = 100;
-const ANIMATION: usize = 1;
 const MESSAGE: usize = 2;
+/// How long a message stays in the hub.
+const MESSAGE_MS: u32 = 4000;
 /// Reads the sound again while its page shows, so a device that joins appears.
 const DEVICES: usize = 3;
 const DEVICES_MS: u32 = 1000;
@@ -66,6 +72,8 @@ const HOLD_MS: u32 = 200;
 const ANIMATION_MS: f32 = 120.0;
 const FADE_MS: f32 = 70.0;
 const CLOSE_MS: f32 = 75.0;
+/// After a choice its slot stays this long; the rest is gone at `CLOSE_MS`.
+const CHOSEN_MS: f32 = 160.0;
 /// The hub text crossfading to a new name.
 const HUB_MS: f32 = 90.0;
 /// A pressed slot sinking in.
@@ -97,8 +105,39 @@ const WHEEL_KEYS: [(HOT_KEY_MODIFIERS, VIRTUAL_KEY); 25] = {
     keys
 };
 
+/// Whether a held `key` keeps counting: only for moving and for the volume.
+/// Any other one could open a page and then press what lies in it.
+fn repeats(key: VIRTUAL_KEY, page: Page) -> bool {
+    matches!(key, VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN) || (page == Page::Sound && is_volume(key))
+}
+
+/// The digits of Volume up and Volume down on the Sound page.
+fn is_volume(key: VIRTUAL_KEY) -> bool {
+    matches!(key, VK_1 | VK_3 | VK_NUMPAD1 | VK_NUMPAD3)
+}
+
+/// An action at work on its own thread.
+struct Run {
+    action: Action,
+    result: Receiver<Result<(), String>>,
+    /// The opening of the wheel it was chosen in; None for a mark, which shows no wheel.
+    opening: Option<u32>,
+    /// Its slot, while the wheel shows the same page.
+    slot: Option<usize>,
+}
+
+/// An item on its way to another place of its page.
+#[derive(Clone, Copy)]
+struct Drag {
+    from: usize,
+    to: usize,
+    /// How far from the middle of its slot it was taken, in slots.
+    grip: f32,
+}
+
 struct App {
     hwnd: HWND,
+    frames: Frames,
     config: Config,
     /// The settings file could not be read; it is never replaced without asking.
     unreadable: bool,
@@ -132,23 +171,33 @@ struct App {
     animation: Option<Instant>,
     fade: Option<(Option<usize>, Instant)>,
     closing: Option<Instant>,
-    /// A page's slots coming in around the wheel: since when, and whether it was Back.
-    page_in: Option<(Instant, bool)>,
+    /// The slot that closed the wheel.
+    chosen: Option<usize>,
+    /// A page's slots coming in around the wheel: since when, from which slot, and whether it was Back.
+    page_in: Option<(Instant, usize, bool)>,
     /// The hub text last drawn, and the one fading out of the hub since when.
     hub_last: String,
     hub_was: Option<(String, Instant)>,
-    /// The left button went down on the wheel: since when.
+    /// The left button went down on the wheel: since when, and where.
     press_at: Option<Instant>,
+    press_from: POINT,
+    drag_item: Option<Drag>,
+    /// Where each slot is drawn, in slots from the top; empty while all are at home.
+    places: Vec<Glide>,
     /// The hub shaking at an error: since when.
     shake_at: Option<Instant>,
-    /// Result of the action running on a worker thread.
-    running: Option<Receiver<Result<(), String>>>,
-    /// The last press on Restart Explorer.
+    /// Counts the openings of the wheel.
+    opening: u32,
+    running: Vec<Run>,
+    /// The last press on an action that waits for a second one.
     risky_pressed: Option<Instant>,
     /// Open while the wheel uses the sound.
     audio: Option<Audio>,
     /// The last answer; cleared when the wheel closes.
     volume: Option<Result<Volume, String>>,
+    /// The ring of the volume: how far round, and how strong.
+    level: Glide,
+    level_ink: Glide,
     devices: Vec<Device>,
     /// Scrolling not yet worth one percent.
     scroll_rest: i32,
@@ -164,6 +213,10 @@ struct App {
     headset_rx: Option<Receiver<bluetooth::HeadsetState>>,
     headset_connecting: bool,
     headset_state: Option<bluetooth::HeadsetState>,
+    /// The dot around the hub while Bluetooth or the headset is at work: since when.
+    orbit: Instant,
+    /// It succeeded: since when, and where the dot was.
+    joined: Option<(Instant, f32)>,
 }
 
 thread_local! {
@@ -175,6 +228,12 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
+#[cfg(test)]
+fn cursor() -> POINT {
+    app_tests::pointer()
+}
+
+#[cfg(not(test))]
 fn cursor() -> POINT {
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };
@@ -222,6 +281,9 @@ impl App {
         self.message = None;
         self.pressed = None;
         self.summon = None;
+        self.chosen = None;
+        self.level_ink = Glide::at(0.0);
+        self.opening = self.opening.wrapping_add(1);
         self.animation = animate.then(Instant::now);
         // A new opening shows its hub text at once.
         self.hub_last.clear();
@@ -238,22 +300,44 @@ impl App {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            if self.animation.is_some() {
-                SetTimer(Some(self.hwnd), ANIMATION, 10, None);
-            }
             if !self.visible {
                 self.take_keys();
             }
         }
         self.visible = true;
+        self.wake();
+        self.ask_level();
         // Without the hook only closing by an outside click is lost.
         let _ = self.hook.update(self.button(), true);
     }
 
     fn take_keys(&self) {
+        // Tests must not take the keys of the desktop they run on.
+        if cfg!(test) {
+            return;
+        }
         for (id, (mods, key)) in (FIRST_WHEEL_KEY..).zip(WHEEL_KEYS) {
-            // A key some other program owns simply stays with it.
-            let _ = unsafe { RegisterHotKey(Some(self.hwnd), id, mods, key.0 as u32) };
+            self.take_key(id, mods, key);
+        }
+    }
+
+    fn take_key(&self, id: i32, mods: HOT_KEY_MODIFIERS, key: VIRTUAL_KEY) {
+        let once = if repeats(key, self.page) { HOT_KEY_MODIFIERS(0) } else { MOD_NOREPEAT };
+        // A key some other program owns simply stays with it.
+        let _ = unsafe { RegisterHotKey(Some(self.hwnd), id, mods | once, key.0 as u32) };
+    }
+
+    /// Takes the volume digits again after the Sound page came or went: only there they repeat.
+    /// The others stay as they are, or one still held down would count as a new press.
+    fn retake_volume_keys(&self) {
+        if cfg!(test) || self.menu {
+            return;
+        }
+        for (id, (mods, key)) in (FIRST_WHEEL_KEY..).zip(WHEEL_KEYS) {
+            if is_volume(key) {
+                let _ = unsafe { UnregisterHotKey(Some(self.hwnd), id) };
+                self.take_key(id, mods, key);
+            }
         }
     }
 
@@ -272,8 +356,8 @@ impl App {
             return;
         }
         self.visible = false;
-        // A result that arrives after closing belongs to nobody.
-        self.running = None;
+        // A result that arrives after closing belongs to nobody, except of a mark.
+        self.running.retain(|r| r.opening.is_none());
         self.audio = None;
         self.volume = None;
         self.devices.clear();
@@ -286,6 +370,9 @@ impl App {
         self.animation = None;
         self.fade = None;
         self.pressed = None;
+        self.drag_item = None;
+        self.places.clear();
+        self.joined = None;
         self.summon = None;
         self.leave_keys();
         unsafe {
@@ -299,30 +386,76 @@ impl App {
         if soft {
             click_through(self.hwnd, true);
             self.closing = Some(Instant::now());
-            unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
+            self.wake();
         } else {
             self.closing = None;
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), ANIMATION);
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-            }
+            self.frames.stop();
+            let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
         }
         let _ = self.hook.update(self.button(), false);
     }
 
     fn finish_close(&mut self) {
         self.closing = None;
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), ANIMATION);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
+        self.frames.stop();
+        let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
         click_through(self.hwnd, false);
     }
 
-    /// One frame of motion; the timer stops once nothing moves.
+    /// Closes the wheel after a choice: its slot goes last.
+    fn close_on(&mut self, slot: Option<usize>) {
+        if self.visible {
+            self.chosen = slot;
+        }
+        self.close_with(true);
+    }
+
+    fn close_ms(&self) -> f32 {
+        if self.chosen.is_some() { CHOSEN_MS } else { CLOSE_MS }
+    }
+
+    /// Bluetooth or the headset is at work.
+    fn busy(&self) -> bool {
+        self.radio_switching || self.headset_connecting
+    }
+
+    /// How long ago the press was that a risky action waits to hear again, in milliseconds.
+    fn asking(&self) -> Option<f32> {
+        let asks = self.message.as_deref().is_some_and(maintenance::asks);
+        let last = self.risky_pressed.filter(|_| asks)?;
+        Some(last.elapsed().as_secs_f32() * 1000.0)
+    }
+
+    /// The next frame differs from this one.
+    fn moving(&self) -> bool {
+        // (a held slot stays sunk in; only its sinking is drawn frame by frame)
+        let sinking = |s: Instant| s.elapsed().as_secs_f32() * 1000.0 < PRESS_MS + 20.0;
+        self.closing.is_some()
+            || self.visible
+                && (self.animation.is_some()
+                    || self.fade.is_some()
+                    || self.page_in.is_some()
+                    || self.hub_was.is_some()
+                    || self.shake_at.is_some()
+                    || self.press_at.is_some_and(sinking)
+                    || self.busy()
+                    || self.joined.is_some()
+                    || self.asking().is_some()
+                    || self.level.moving()
+                    || self.level_ink.moving()
+                    || self.places.iter().any(Glide::moving))
+    }
+
+    fn wake(&self) {
+        if self.moving() {
+            self.frames.run();
+        }
+    }
+
+    /// One frame of motion; the frames stop once nothing moves.
     fn tick(&mut self) {
         let past = |s: Instant, ms: f32| s.elapsed().as_secs_f32() * 1000.0 >= ms;
-        if self.closing.is_some_and(|s| past(s, CLOSE_MS)) {
+        if self.closing.is_some_and(|s| past(s, self.close_ms())) {
             self.finish_close();
             return;
         }
@@ -332,7 +465,7 @@ impl App {
         if self.fade.is_some_and(|(_, s)| past(s, self.fade_ms())) {
             self.fade = None;
         }
-        if self.page_in.is_some_and(|(s, _)| past(s, wheel::paint::page_in_ms(self.slots.len()))) {
+        if self.page_in.is_some_and(|(s, ..)| past(s, wheel::paint::page_in_ms(self.slots.len()))) {
             self.page_in = None;
         }
         if self.hub_was.as_ref().is_some_and(|(_, s)| past(*s, HUB_MS)) {
@@ -341,34 +474,41 @@ impl App {
         if self.shake_at.is_some_and(|s| past(s, SHAKE_MS)) {
             self.shake_at = None;
         }
-        // (a held slot stays sunk in; only its sinking is drawn frame by frame)
-        let sinking = self.press_at.is_some_and(|s| !past(s, PRESS_MS + 20.0));
-        if self.animation.is_none()
-            && self.fade.is_none()
-            && self.closing.is_none()
-            && self.page_in.is_none()
-            && self.hub_was.is_none()
-            && self.shake_at.is_none()
-            && !sinking
-        {
-            let _ = unsafe { KillTimer(Some(self.hwnd), ANIMATION) };
+        if self.joined.is_some_and(|(s, _)| past(s, wheel::ring::JOINED_MS)) {
+            self.joined = None;
         }
+        if self.drag_item.is_none() && !self.places.iter().any(Glide::moving) {
+            self.places.clear();
+        }
+        // Drawing starts them again when something new begins to move.
+        self.frames.stop();
         if self.visible || self.closing.is_some() {
             self.draw();
         }
     }
 
     fn go(&mut self, page: Page) {
-        // Another page: its slots come in one after another, clockwise from the top (Back: the other way).
-        if self.visible && page != self.page {
-            self.page_in = Some((Instant::now(), page == Page::Root));
-            unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
+        let (was, slots) = (self.page, wheel::slots(page, &self.config));
+        if self.drag_item.take().is_some() || page != was {
+            self.places.clear();
+        }
+        // Another page: its slots spread from the one that opened it, and Back closes in on that one.
+        if self.visible && page != was {
+            let back = page == Page::Root;
+            let (all, to) = if back { (&slots, was) } else { (&self.slots, page) };
+            let from = all.iter().position(|s| s.target == Target::Open(to)).unwrap_or(0);
+            self.page_in = Some((Instant::now(), from, back));
+            for run in &mut self.running {
+                run.slot = None;
+            }
         }
         self.page = page;
-        self.slots = wheel::slots(page, &self.config);
-        self.hot = None;
+        self.slots = slots;
+        if self.visible && (page == Page::Sound) != (was == Page::Sound) {
+            self.retake_volume_keys();
+        }
         self.fade = None;
-        self.hub_hot = false;
+        self.hover();
         if matches!(page, Page::MyApps | Page::Tools | Page::Sites) {
             self.icons.request(&self.config, self.scale);
             self.show_icons();
@@ -383,7 +523,35 @@ impl App {
         } else {
             let _ = unsafe { KillTimer(Some(self.hwnd), DEVICES) };
         }
+        if self.visible {
+            self.ask_level();
+        }
         self.draw();
+    }
+
+    /// Marks what lies under the pointer, which did not move when the slots changed.
+    fn hover(&mut self) {
+        let h = self.hit(cursor());
+        (self.hot, self.hub_hot) = (self.lit(h), h == Hit::Hub);
+    }
+
+    /// Reads the volume for the ring around the hub when the Sound slot is marked.
+    fn ask_level(&mut self) {
+        if self.on_sound_slot() {
+            self.sound(Order::Read);
+        }
+    }
+
+    fn start_orbit(&mut self) {
+        self.orbit = Instant::now();
+        self.joined = None;
+    }
+
+    /// Bluetooth or the headset did what was asked: the dot closes into a ring.
+    fn join_orbit(&mut self) {
+        if self.visible {
+            self.joined = Some((Instant::now(), wheel::ring::orbit_turn(self.orbit.elapsed())));
+        }
     }
 
     fn switch_bluetooth(&mut self) {
@@ -392,6 +560,9 @@ impl App {
             // A held key keeps coming; it counts as one press.
             self.radio_lock = Some(now + bluetooth::LOCK);
         } else {
+            if !self.busy() {
+                self.start_orbit();
+            }
             self.radio_switching = true;
             self.radio = Some(bluetooth::start(self.hwnd, true));
         }
@@ -405,6 +576,9 @@ impl App {
             match rx.try_recv() {
                 Ok(answer) => {
                     failed |= answer == Answer::Failed;
+                    if self.radio_switching && matches!(answer, Answer::Is(_)) {
+                        self.join_orbit();
+                    }
                     if self.visible {
                         self.radio_state = Some(answer);
                     }
@@ -421,9 +595,12 @@ impl App {
         if !self.visible {
             return;
         }
+        if failed {
+            self.shake_at = Some(Instant::now());
+        }
         self.draw();
         if failed {
-            self.launch(Action::BluetoothSettings);
+            self.launch(Action::BluetoothSettings, None);
         }
     }
 
@@ -448,6 +625,9 @@ impl App {
         if self.headset_connecting {
             return;
         }
+        if !self.busy() {
+            self.start_orbit();
+        }
         self.headset_connecting = true;
         self.headset_state = Some(bluetooth::HeadsetState::Connecting);
         let id = self.headset.as_ref().map(|h| h.id.clone());
@@ -463,6 +643,10 @@ impl App {
                     self.headset_state = Some(state);
                     if state == HeadsetState::Connected && self.visible {
                         self.sound(Order::Read);
+                        self.join_orbit();
+                    }
+                    if state == HeadsetState::Failed && self.visible {
+                        self.shake_at = Some(Instant::now());
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -534,7 +718,7 @@ impl App {
         self.show_sound();
         self.draw();
         if failed {
-            self.launch(Action::SoundSettings);
+            self.launch(Action::SoundSettings, None);
         }
     }
 
@@ -542,8 +726,11 @@ impl App {
         if self.page == Page::Sound {
             self.slots.truncate(wheel::FIRST_OUTPUT);
             self.slots.extend(wheel::outputs(&self.devices));
-            // A device may have left the place under the pointer.
+            // A device may have left the place under the pointer, or come to it.
             self.hot = self.hot.filter(|&i| !self.is_empty(i));
+            if self.hot.is_none() && self.visible {
+                self.hover();
+            }
         }
         let muted = matches!(self.volume, Some(Ok(v)) if v.muted);
         if self.headset.as_ref().is_some_and(|h| h.connected)
@@ -690,6 +877,8 @@ impl App {
         self.hub_last.clone_from(&hub);
         let part = |s: Instant, ms: f32| (s.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0);
         let progress = match (self.closing, self.animation) {
+            // What was chosen stays whole a moment longer; `chosen` fades the rest.
+            (Some(_), _) if self.chosen.is_some() => 1.0,
             (Some(s), _) => (1.0 - part(s, CLOSE_MS)).powi(2),
             (None, Some(s)) => 1.0 - (1.0 - part(s, ANIMATION_MS)).powi(3),
             _ => 1.0,
@@ -697,8 +886,18 @@ impl App {
         let (was_hot, glow) = self
             .fade
             .map_or((None, 1.0), |(p, s)| (p, 1.0 - (1.0 - part(s, self.fade_ms())).powi(2)));
+        let chosen = self.closing.zip(self.chosen).map(|(s, slot)| {
+            let own = 1.0 - ((part(s, CHOSEN_MS) * CHOSEN_MS - CLOSE_MS) / (CHOSEN_MS - CLOSE_MS)).max(0.0);
+            Chosen { slot, own: own.powi(2), rest: (1.0 - part(s, CLOSE_MS)).powi(2) }
+        });
+        let rings = self.rings();
+        let places: Vec<f32> = self.places.iter().map(Glide::now).collect();
         let scene = Scene {
             slots: &self.slots,
+            places: &places,
+            lifted: self.drag_item.map(|d| d.from),
+            chosen,
+            rings: &rings,
             hot: self.hot,
             was_hot,
             glow,
@@ -710,7 +909,7 @@ impl App {
             colored: self.config.colored_icons,
             hub: &hub,
             hub_was: self.hub_was.as_ref().map(|(was, s)| (was.as_str(), part(*s, HUB_MS))),
-            slots_in: self.page_in.map(|(s, back)| (s.elapsed().as_secs_f32() * 1000.0, back)),
+            slots_in: self.page_in.map(|(s, from, back)| (s.elapsed().as_secs_f32() * 1000.0, from, back)),
             press: self.press_at.map_or(1.0, |s| 1.0 - (1.0 - part(s, PRESS_MS)).powi(2)),
             hub_dx: self.shake_at.map_or(0.0, |s| {
                 let e = part(s, SHAKE_MS);
@@ -724,6 +923,37 @@ impl App {
         let _ = self
             .painter
             .present(self.hwnd, self.center, self.scale, &scene);
+        self.wake();
+    }
+
+    /// What circles the hub: a question's time, the dot of a connection, or the volume.
+    fn rings(&mut self) -> Vec<Ring> {
+        let ms = |s: Instant| s.elapsed().as_secs_f32() * 1000.0;
+        let mut rings = Vec::new();
+        if let Some(at) = self.asking() {
+            rings.push(wheel::ring::question(at, MESSAGE_MS as f32));
+        } else if self.visible && self.busy() {
+            rings.push(wheel::ring::orbit(self.orbit.elapsed()));
+        } else if let Some((since, turn)) = self.joined {
+            rings.push(wheel::ring::joined(ms(since), turn));
+        }
+        let shows = self.page == Page::Sound || self.on_sound_slot();
+        match self.volume {
+            Some(Ok(v)) if shows && rings.is_empty() => {
+                let level = v.percent as f32 / 100.0;
+                if self.level_ink.now() == 0.0 {
+                    self.level = Glide::at(level);
+                }
+                self.level.to(level);
+                self.level_ink.to(if v.muted { wheel::ring::MUTED } else { 1.0 });
+            }
+            _ => self.level_ink.to(0.0),
+        }
+        let ink = self.level_ink.now();
+        if ink > 0.0 {
+            rings.push(wheel::ring::level(self.level.now(), ink, matches!(self.volume, Some(Ok(v)) if v.muted)));
+        }
+        rings
     }
 
     /// The summon button in effect.
@@ -777,23 +1007,29 @@ impl App {
         self.slots.get(i).is_none_or(|s| s.target == Target::Empty)
     }
 
-    fn set_hot(&mut self, h: Hit) {
-        let hot = match h {
+    /// The slot that `h` marks; a free place is none.
+    fn lit(&self, h: Hit) -> Option<usize> {
+        match h {
             Hit::Slot(i) if !self.is_empty(i) => Some(i),
             _ => None,
-        };
+        }
+    }
+
+    fn set_hot(&mut self, h: Hit) {
+        let hot = self.lit(h);
         let hub_hot = h == Hit::Hub;
         if (hot, hub_hot) != (self.hot, self.hub_hot) {
             if hot != self.hot && self.visible {
                 self.fade = Some((self.hot, Instant::now()));
-                unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
             }
             // The hub's name for what is under the pointer crossfades to the new one.
             if self.visible && !self.hub_last.is_empty() {
                 self.hub_was = Some((self.hub_last.clone(), Instant::now()));
-                unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
             }
             (self.hot, self.hub_hot) = (hot, hub_hot);
+            if self.visible {
+                self.ask_level();
+            }
             self.draw();
         }
     }
@@ -807,13 +1043,12 @@ impl App {
     /// A message that something did not work: the hub shakes once as it shows.
     fn warn(&mut self, text: &str) {
         self.shake_at = Some(Instant::now());
-        unsafe { SetTimer(Some(self.hwnd), ANIMATION, 10, None) };
         self.tell(text);
     }
 
     fn tell(&mut self, text: &str) {
         self.message = Some(text.to_string());
-        unsafe { SetTimer(Some(self.hwnd), MESSAGE, 4000, None) };
+        unsafe { SetTimer(Some(self.hwnd), MESSAGE, MESSAGE_MS, None) };
         self.draw();
     }
 
@@ -840,7 +1075,7 @@ impl App {
                 self.warn("Not ready");
             }
             Target::Do(Action::AddItems) => {
-                self.close_with(true);
+                self.close_on(Some(i));
                 // Which list, counted from 1.
                 let list = match self.page {
                     Page::MyApps => 1,
@@ -862,7 +1097,7 @@ impl App {
                 let Some((confirm, working)) = maintenance::texts(action) else {
                     return;
                 };
-                if self.running.is_some() {
+                if self.running.iter().any(|r| r.action == action) {
                     // A press during the work changes nothing.
                     self.message = message;
                     return;
@@ -871,7 +1106,7 @@ impl App {
                 let asked = message.as_deref() == Some(confirm);
                 let last = self.risky_pressed.replace(now).filter(|_| asked);
                 if maintenance::confirmed(last, now) {
-                    self.launch(action);
+                    self.launch(action, Some(i));
                     self.tell(working);
                     // Shown until the result comes.
                     let _ = unsafe { KillTimer(Some(self.hwnd), MESSAGE) };
@@ -880,12 +1115,12 @@ impl App {
                 }
             }
             Target::Do(Action::ScreenOff) => {
-                self.close_with(true);
+                self.close_on(Some(i));
                 unsafe { SetTimer(Some(self.hwnd), SCREEN, SCREEN_MS, None) };
             }
             Target::Do(Action::Eclipse) => {
                 let center = self.center;
-                self.close_with(true);
+                self.close_on(Some(i));
                 let _ = unsafe {
                     PostMessageW(
                         Some(self.hwnd),
@@ -910,17 +1145,25 @@ impl App {
                     self.sound(Order::Choose(id));
                 }
             }
-            Target::Do(action) => self.launch(action),
+            Target::Do(action) => {
+                // Marked at once, also when a digit was pressed.
+                if self.visible {
+                    self.set_hot(Hit::Slot(i));
+                }
+                self.launch(action, Some(i));
+            }
         }
     }
 
     /// Starting a program can block, so it happens off this thread.
-    fn launch(&mut self, action: Action) {
-        if self.running.is_some() {
+    fn launch(&mut self, action: Action, slot: Option<usize>) {
+        let opening = self.visible.then_some(self.opening);
+        // A second press on what is already starting is the same press.
+        if self.running.iter().any(|r| r.action == action && r.opening == opening) {
             return;
         }
-        let (tx, rx) = channel();
-        self.running = Some(rx);
+        let (tx, result) = channel();
+        self.running.push(Run { action, result, opening, slot });
         let (config, target) = (self.config.clone(), self.hwnd.0 as usize);
         std::thread::spawn(move || {
             let _ = tx.send(actions::run(action, &config));
@@ -930,19 +1173,27 @@ impl App {
     }
 
     fn launched(&mut self) {
-        let Some(Ok(result)) = self.running.as_ref().map(Receiver::try_recv) else {
-            return;
-        };
-        self.running = None;
-        match result {
-            // Done: the wheel fades out, as after Esc.
-            Ok(()) => self.close_with(true),
-            Err(e) => {
-                // After a mark the wheel never showed; it shows to tell.
-                if !self.visible {
-                    self.open(false);
+        let mut done = Vec::new();
+        self.running.retain(|r| match r.result.try_recv() {
+            Ok(result) => {
+                done.push((r.opening, r.slot, result));
+                false
+            }
+            Err(e) => e == TryRecvError::Empty,
+        });
+        for (opening, slot, result) in done {
+            let ours = self.visible && opening == Some(self.opening);
+            match result {
+                // Done: the wheel it was chosen in fades out. One opened later stays.
+                Ok(()) if ours => self.close_on(slot),
+                Err(e) if ours || opening.is_none() => {
+                    // After a mark the wheel never showed; it shows to tell.
+                    if !self.visible {
+                        self.open(false);
+                    }
+                    self.warn(&e);
                 }
-                self.warn(&e);
+                _ => {}
             }
         }
     }
@@ -975,6 +1226,13 @@ impl App {
         let Some(&(mods, key)) = WHEEL_KEYS.get((id - FIRST_WHEEL_KEY) as usize) else {
             return;
         };
+        if self.drag_item.is_some() {
+            // Esc puts the item back; the other keys wait until it is let go.
+            if key == VK_ESCAPE {
+                self.drop_back();
+            }
+            return;
+        }
         match key {
             VK_ESCAPE => self.back(),
             VK_BACK => self.back(),
@@ -1082,6 +1340,11 @@ impl App {
         if dx.hypot(dy) <= self.drag {
             return;
         }
+        if self.closing.is_some() {
+            self.finish_close();
+        }
+        // Eclipse opens on the screen of the mark, not of the last wheel.
+        self.center = start;
         self.go(Page::Root);
         let i = wheel::slot_at_angle(dx, dy, self.slots.len());
         match self.slots.get(i).map(|s| s.target) {
@@ -1094,12 +1357,110 @@ impl App {
         }
     }
 
-    fn left_up(&mut self, p: POINT) {
+    fn left_down(&mut self, p: POINT) {
+        self.pressed = Some(self.hit(p));
+        self.press_at = Some(Instant::now());
+        self.press_from = p;
+        unsafe { SetCapture(self.hwnd) };
+        self.draw();
+    }
+
+    fn mouse_moved(&mut self, p: POINT) {
+        if self.drag_item.is_none() {
+            self.take_item(p);
+        }
+        if self.drag_item.is_some() {
+            self.move_item(p);
+        } else {
+            self.set_hot(self.hit(p));
+        }
+    }
+
+    /// Items at the start of this page that can change places.
+    fn movable(&self) -> usize {
+        List::of(self.page).map_or(0, |list| list.len(&self.config))
+    }
+
+    /// A press on an item that moved past the drag distance takes it along.
+    fn take_item(&mut self, p: POINT) {
+        let Some(Hit::Slot(from)) = self.pressed else { return };
+        let (dx, dy) = ((p.x - self.press_from.x) as f32, (p.y - self.press_from.y) as f32);
+        let count = self.movable();
+        // An open Edit window holds the place of its item.
+        if dx.hypot(dy) <= self.drag || from >= count || count < 2 || settings::is_editing() {
+            return;
+        }
+        let (x, y) = self.offset(self.press_from);
+        let grip = wheel::near(wheel::turn_at(x, y, self.slots.len()), from as f32, self.slots.len()) - from as f32;
+        self.drag_item = Some(Drag { from, to: from, grip });
+        self.message = None;
+        self.places = (0..self.slots.len()).map(|i| Glide::at(i as f32)).collect();
+        self.set_hot(Hit::Slot(from));
+    }
+
+    /// The item follows the pointer round the wheel and the others make room.
+    fn move_item(&mut self, p: POINT) {
+        let Some(mut drag) = self.drag_item else { return };
+        let n = self.slots.len();
+        if self.hit(p) == Hit::Hub {
+            // Over the hub it goes home; letting go there changes nothing.
+            drag.to = drag.from;
+            self.places[drag.from].to(drag.from as f32);
+        } else {
+            let (x, y) = self.offset(p);
+            let turn = wheel::turn_at(x, y, n) - drag.grip;
+            drag.to = wheel::nearest_place(turn, self.movable(), n);
+            self.places[drag.from] = Glide::at(wheel::near(turn, drag.to as f32, n));
+        }
+        for i in (0..n).filter(|&i| i != drag.from) {
+            self.places[i].to(wheel::moved(i, drag.from, drag.to) as f32);
+        }
+        self.drag_item = Some(drag);
+        // Drawn with the next refresh, however often the mouse reports.
+        self.frames.run();
+    }
+
+    /// Ends a drag without a change.
+    fn drop_back(&mut self) {
+        if self.drag_item.take().is_none() {
+            return;
+        }
+        self.pressed = None;
+        for (i, place) in self.places.iter_mut().enumerate() {
+            place.to(i as f32);
+        }
+        self.hover();
+        self.draw();
+    }
+
+    /// Ends a drag where the item is. Some: what the settings must follow.
+    fn drop_item(&mut self) -> Option<(List, usize, usize)> {
+        let Drag { from, to, .. } = self.drag_item?;
+        let list = List::of(self.page).filter(|_| from != to);
+        if list.is_none() {
+            self.drop_back();
+        }
+        let list = list?;
+        self.drag_item = None;
+        let (slot, place) = (self.slots.remove(from), self.places.remove(from));
+        self.slots.insert(to, slot);
+        self.places.insert(to, place);
+        for (i, place) in self.places.iter_mut().enumerate() {
+            place.to(i as f32);
+        }
+        self.hot = Some(to);
+        self.draw();
+        Some((list, from, to))
+    }
+
+    fn left_up(&mut self, p: POINT) -> Option<(List, usize, usize)> {
         // Also when the press was dropped because the devices changed.
         let _ = unsafe { ReleaseCapture() };
-        let Some(down) = self.pressed.take() else {
-            return;
-        };
+        let down = self.pressed.take()?;
+        if self.drag_item.is_some() {
+            self.move_item(p);
+            return self.drop_item();
+        }
         let up = self.hit(p);
         let from_hub = down == Hit::Hub && matches!(up, Hit::Slot(_));
         if up == down || from_hub {
@@ -1107,6 +1468,29 @@ impl App {
         }
         if self.visible {
             self.draw();
+        }
+        None
+    }
+}
+
+/// Saves an item's new place. Saving asks the app and can ask the user, so the app must not be borrowed here.
+fn reorder(list: List, from: usize, to: usize) {
+    if with_app(|a| a.unreadable).unwrap_or(false) {
+        // The question about the unreadable file needs the keys that the wheel holds.
+        with_app(App::close);
+    }
+    let mut c = current_config();
+    list.shift(&mut c, from, to);
+    match apply_config(c) {
+        Ok(()) => settings::reordered(list, from, to),
+        Err(p) => {
+            with_app(|a| {
+                if a.visible {
+                    a.places.clear();
+                    a.go(a.page);
+                    a.warn(&p.text);
+                }
+            });
         }
     }
 }
@@ -1133,6 +1517,10 @@ fn resolve_settings_path(
 }
 
 fn settings_path() -> PathBuf {
+    // Tests never touch the user's settings.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("madar-test-{}", std::process::id())).join("config.json");
+    }
     resolve_settings_path(
         std::env::var_os("MADAR_DIR"),
         std::env::current_exe().ok(),
@@ -1446,25 +1834,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 dwHoverTime: 0,
             };
             let _ = unsafe { TrackMouseEvent(&mut leave) };
-            a.set_hot(a.hit(client()));
+            a.mouse_moved(client());
         }),
+        WM_CAPTURECHANGED => with_app(App::drop_back),
+        motion::WM_FRAME => with_app(App::tick),
         WM_MOUSELEAVE => with_app(|a| {
             // The menu covers its item, which stays marked.
-            if a.visible && a.summon.is_none() && !a.menu {
+            if a.visible && a.summon.is_none() && !a.menu && a.drag_item.is_none() {
                 a.set_hot(Hit::Outside);
             }
         }),
         WM_MOUSEWHEEL => with_app(|a| a.scroll((w.0 >> 16) as i16 as i32)),
-        WM_LBUTTONDOWN => with_app(|a| {
-            a.pressed = Some(a.hit(client()));
-            a.press_at = Some(Instant::now());
-            unsafe {
-                SetCapture(hwnd);
-                SetTimer(Some(hwnd), ANIMATION, 10, None);
+        WM_LBUTTONDOWN => with_app(|a| a.left_down(client())),
+        WM_LBUTTONUP => {
+            if let Some((list, from, to)) = with_app(|a| a.left_up(client())).flatten() {
+                reorder(list, from, to);
             }
-            a.draw();
-        }),
-        WM_LBUTTONUP => with_app(|a| a.left_up(client())),
+            Some(())
+        }
         WM_MBUTTONDOWN => with_app(|a| {
             let on_sound = matches!(a.hit(client()), Hit::Slot(i)
                 if a.slots.get(i).is_some_and(|s| s.target == Target::Open(Page::Sound)));
@@ -1508,9 +1895,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 if a.visible {
                     a.draw();
                 }
-                return;
             }
-            a.tick();
         }),
         WM_OPEN_SETTINGS => {
             open_settings(w.0);
@@ -1589,10 +1974,11 @@ fn create_window() -> windows::core::Result<HWND> {
     }
 }
 
-fn start(config: Config, unreadable: bool) -> windows::core::Result<()> {
+fn new_app(config: Config, unreadable: bool) -> windows::core::Result<App> {
     let hwnd = create_window()?;
-    let mut app = App {
+    Ok(App {
         hwnd,
+        frames: Frames::new(hwnd),
         config,
         unreadable,
         painter: Painter::new()?,
@@ -1621,12 +2007,19 @@ fn start(config: Config, unreadable: bool) -> windows::core::Result<()> {
         hub_last: String::new(),
         hub_was: None,
         press_at: None,
+        press_from: POINT::default(),
+        drag_item: None,
+        places: Vec::new(),
         shake_at: None,
         closing: None,
-        running: None,
+        chosen: None,
+        opening: 0,
+        running: Vec::new(),
         risky_pressed: None,
         audio: None,
         volume: None,
+        level: Glide::at(0.0),
+        level_ink: Glide::at(0.0),
         devices: Vec::new(),
         scroll_rest: 0,
         radio: None,
@@ -1637,7 +2030,14 @@ fn start(config: Config, unreadable: bool) -> windows::core::Result<()> {
         headset_rx: None,
         headset_connecting: false,
         headset_state: None,
-    };
+        orbit: Instant::now(),
+        joined: None,
+    })
+}
+
+fn start(config: Config, unreadable: bool) -> windows::core::Result<()> {
+    let mut app = new_app(config, unreadable)?;
+    let hwnd = app.hwnd;
     // Without it copied text counts as old. Windows removes it with the window.
     let _ = unsafe { AddClipboardFormatListener(hwnd) };
     // Draws once while hidden, so the first real frame is fast.
@@ -1683,8 +2083,13 @@ fn main() {
         return;
     }
     unsafe {
+        // A copy started for tests runs beside the installed one.
+        let name = match std::env::var_os("MADAR_DIR") {
+            Some(_) => w!("Local\\Madar.SingleInstance.Test"),
+            None => w!("Local\\Madar.SingleInstance"),
+        };
         // Held until the process ends.
-        let mutex = CreateMutexW(None, false, w!("Local\\Madar.SingleInstance"));
+        let mutex = CreateMutexW(None, false, name);
         if mutex.is_ok() && GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(first) = FindWindowW(CLASS, None) {
                 let _ = PostMessageW(Some(first), WM_SHOW_WHEEL, WPARAM(0), LPARAM(0));

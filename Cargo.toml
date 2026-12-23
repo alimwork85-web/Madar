@@ -49,6 +49,10 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+# Tests open their windows on a desktop of their own.
+windows = { version = "0.62.2", default-features = false, features = ["Win32_System_StationsAndDesktops"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

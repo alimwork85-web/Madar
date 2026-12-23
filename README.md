@@ -52,6 +52,7 @@ The first start shows Welcome to Madar once: how to open the wheel, and where to
   before resting. Google and Win Settings run at once; a folder such as My Apps opens on its own page.
   Resting while the button is down shows the wheel with that slot highlighted. Letting go where you pressed does nothing.
 - A digit opens the slot with that number. The number pad works too.
+- Drag an item of My Apps, Tools, Sites or System round the wheel to give it another place. Esc, or letting go over the hub, leaves it where it was.
 - Arrows, Tab and Shift+Tab move between slots. On the Sound page Up and Down change the volume instead.
 - Enter opens the highlighted slot. With none highlighted it works like Backspace.
 - Backspace goes back from a folder, and closes the wheel at the top level.
@@ -104,6 +105,7 @@ restore defaults, or add back any built-in action).
 
 Restart Explorer closes the folder windows, so it waits for a second press, 1 to 4 s after the first;
 presses closer together count as one. The hub asks for it: Folders will close. Press again.
+A ring around the hub fills until a press counts, then runs out with the time left.
 It then shows Restarting Explorer... and the wheel closes once the desktop is back.
 Shut down and Restart PC wait for a second press in the same way. They are never forced,
 so a program with unsaved work can stop them.
@@ -120,6 +122,7 @@ the mouse or a key turns them on. Whether Windows then asks to sign in is a Wind
 Eclipse opens a glass switch in the middle of the screen. A click moves the moon across the sun, and at the moment of the full
 eclipse Windows changes between dark and light, apps and taskbar together. Dragging the thumb moves the eclipse by hand,
 and letting go takes it to the nearer side. Space and Enter work like a click, and Esc or a right click closes it.
+Clicking elsewhere closes it too, and a change already under way still happens.
 
 The desktop wallpaper stays as it is. To change it too, put the paths of two pictures in the settings file, as
 `dark_wallpaper` and `light_wallpaper`.
@@ -147,6 +150,8 @@ The wheel stays open after a change. Raising the volume unmutes.
 A middle click on Sound at the top level sends Play/Pause without opening the page.
 
 The hub shows the level as a percentage, or Muted, or No output device, under the name of the highlighted slot. A highlighted device shows its name instead.
+A ring around the hub shows the level too, also over the Sound slot at the top level, and dims while muted.
+While Bluetooth or the headset connects, a dot circles the hub; it closes into a ring once connected.
 
 Bluetooth: one press turns it on or off, the wheel stays open and the hub shows the state.
 With no radio, when refused, or with no change within 5 s it opens the Windows Bluetooth settings.
@@ -175,7 +180,7 @@ The Settings window changes the shortcut, the mouse button, the theme, the size,
   address and an optional browser. Browse picks the file; the Start menu button,
   for programs only, fills the path. Both fill an empty name, and so does the address of a site.
 - Add from Start shows the Start menu program list with a search box, Store apps included.
-- Buttons: Add, Add from Start, Edit, Remove, Move up, Move down, and Move to...
+- Buttons: Add, Add from Start, Edit, Remove, Move up, Move down, and Move to... Dragging on the wheel changes the order too.
 - Move to... moves a program between My Apps and Tools.
 - Add from Start is off for Sites. Move to... is off for Sites and when the other list is full.
 - On System, Move to... is replaced by Add system action (adds back any of the 8 built-ins) and Reset defaults.

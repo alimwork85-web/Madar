@@ -42,6 +42,10 @@ pub fn is_light() -> bool {
 /// Switches Windows Dark/Light mode and updates the desktop wallpaper.
 /// Safe to call from a worker thread so UI animations never stall.
 pub fn apply(light: bool, dark_wallpaper: Option<&str>, light_wallpaper: Option<&str>) {
+    // Tests must not change the theme of the PC they run on.
+    if cfg!(test) {
+        return;
+    }
     let _ = set_os_theme(light);
     if let Some(path) = resolve_wallpaper(light, dark_wallpaper, light_wallpaper) {
         let _ = set_wallpaper(&path);

@@ -1,5 +1,6 @@
 //! Direct2D drawing of the wheel into a layered window.
 
+use super::ring::{self, Ring};
 use super::*;
 use crate::icons;
 use windows::Win32::Foundation::{COLORREF, HWND, SIZE};
@@ -21,6 +22,12 @@ macro_rules! pt {
         p
     }};
 }
+
+/// Middle of the gap between the hub and the slots, where the rings run, and how thick they are.
+const RING_R: f32 = (HUB_R + INNER_R) / 2.0;
+const RING_W: f32 = 4.0;
+/// Length of the dot's tail, in turns.
+const TAIL: f32 = 0.12;
 
 /// Room around the plate for antialiased edges.
 const HALF: f32 = PLATE_R + 2.0;
@@ -129,9 +136,23 @@ pub fn palette(name: &str) -> Palette {
     }
 }
 
+/// The slot that closed the wheel, how much of it is left, and how much of the rest.
+#[derive(Clone, Copy)]
+pub struct Chosen {
+    pub slot: usize,
+    pub own: f32,
+    pub rest: f32,
+}
+
 /// Everything one frame shows.
 pub struct Scene<'a> {
     pub slots: &'a [Slot],
+    /// Where each slot is drawn, in slots from the top; empty when all are at home.
+    pub places: &'a [f32],
+    /// The slot being dragged, drawn over the others.
+    pub lifted: Option<usize>,
+    pub chosen: Option<Chosen>,
+    pub rings: &'a [Ring],
     pub hot: Option<usize>,
     /// Slot fading out of the highlight.
     pub was_hot: Option<usize>,
@@ -145,8 +166,8 @@ pub struct Scene<'a> {
     pub hub: &'a str,
     /// The hub text fading out, and how far `hub` has faded in (0 to 1).
     pub hub_was: Option<(&'a str, f32)>,
-    /// Milliseconds since this page's slots began coming in, and whether it was Back.
-    pub slots_in: Option<(f32, bool)>,
+    /// Milliseconds since this page's slots began coming in, from which slot, and whether it was Back.
+    pub slots_in: Option<(f32, usize, bool)>,
     /// 0 to 1, how far the pressed slot has sunk in.
     pub press: f32,
     /// The hub's sideways shake at an error, in logical pixels.
@@ -157,14 +178,15 @@ pub struct Scene<'a> {
     pub progress: f32,
 }
 
-/// Delay between one slot and the next coming in, and how long each takes.
-const SLOT_STEP_MS: f32 = 10.0;
+/// Delay between one slot and the next on each side coming in, and how long each takes.
+const SLOT_STEP_MS: f32 = 17.5;
 const SLOT_IN_MS: f32 = 90.0;
 
 /// How far slot `i` of `n` has come in (0 to 1, eased) `ms` after its page opened:
-/// clockwise from the top, or after Back the other way round from the top.
-pub fn slot_in(i: usize, n: usize, ms: f32, back: bool) -> f32 {
-    let order = if back && i > 0 { n - i } else { i };
+/// spreading both ways from the slot `from`, or after Back closing in on it.
+pub fn slot_in(i: usize, n: usize, ms: f32, from: usize, back: bool) -> f32 {
+    let away = ring_steps(from, i, n).unsigned_abs() as usize;
+    let order = if back { n / 2 - away } else { away };
     let p = ((ms - order as f32 * SLOT_STEP_MS) / SLOT_IN_MS).clamp(0.0, 1.0);
     1.0 - (1.0 - p).powi(3)
 }
@@ -203,7 +225,7 @@ pub fn glow_ms(was: Option<usize>, hot: Option<usize>, n: usize, one: f32) -> f3
 
 /// How long a page of `n` slots takes to come in.
 pub fn page_in_ms(n: usize) -> f32 {
-    n.saturating_sub(1) as f32 * SLOT_STEP_MS + SLOT_IN_MS
+    (n / 2) as f32 * SLOT_STEP_MS + SLOT_IN_MS
 }
 
 /// A layer that draws what is inside it at `opacity`.
@@ -280,6 +302,7 @@ pub struct Painter {
     big_icon: IDWriteTextFormat,
     label: IDWriteTextFormat,
     digit: IDWriteTextFormat,
+    round: ID2D1StrokeStyle,
     target: Option<ID2D1DCRenderTarget>,
     surface: Option<Surface>,
 }
@@ -313,6 +336,12 @@ impl Painter {
                 ..Default::default()
             };
             label.SetTrimming(&trim, &dots)?;
+            let ends = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                ..Default::default()
+            };
+            let round = d2d.CreateStrokeStyle(&ends, None)?;
             Ok(Self {
                 d2d,
                 write,
@@ -320,6 +349,7 @@ impl Painter {
                 big_icon,
                 label,
                 digit,
+                round,
                 target: None,
                 surface: None,
             })
@@ -403,13 +433,32 @@ impl Painter {
             rt.SetTransform(&m);
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             rt.Clear(Some(&D2D1_COLOR_F::default()));
-            let drawn = self.frame(&rt, s);
+            let drawn = match s.chosen {
+                // The chosen slot stays while the rest fades.
+                Some(c) => {
+                    rt.PushLayer(&layer(c.rest), None);
+                    let rest = self.frame(&rt, s, Some(c.slot), false);
+                    rt.PopLayer();
+                    rt.PushLayer(&layer(c.own), None);
+                    let own = self.frame(&rt, s, Some(c.slot), true);
+                    rt.PopLayer();
+                    rest.and(own)
+                }
+                None => self.frame(&rt, s, None, false),
+            };
             rt.EndDraw(None, None)?;
             drawn
         }
     }
 
-    fn frame(&self, rt: &ID2D1DCRenderTarget, s: &Scene) -> Result<()> {
+    /// The whole wheel, without the slot `apart`; or that slot `alone`.
+    fn frame(
+        &self,
+        rt: &ID2D1DCRenderTarget,
+        s: &Scene,
+        apart: Option<usize>,
+        alone: bool,
+    ) -> Result<()> {
         let p = s.palette;
         let brush = |c| unsafe { rt.CreateSolidColorBrush(&color(c), None) };
         let (text, on_accent, disabled) = (brush(p.text)?, brush(p.on_accent)?, brush(p.disabled)?);
@@ -440,9 +489,12 @@ impl Painter {
             radiusX: r,
             radiusY: r,
         };
+        if !alone {
+            unsafe { rt.FillEllipse(&disc(PLATE_R), &brush(p.plate)?) };
+        }
         unsafe {
-            rt.FillEllipse(&disc(PLATE_R), &brush(p.plate)?);
-            if p.outline {
+            if alone {
+            } else if p.outline {
                 rt.DrawEllipse(&disc(PLATE_R - 0.5), &text, 1.0, None);
             } else {
                 rt.DrawEllipse(&disc(PLATE_R - 0.5), &brush(p.rim())?, 1.0, None);
@@ -451,9 +503,12 @@ impl Painter {
         let n = s.slots.len();
         let mut base = D2D1_DRAWING_STATE_DESCRIPTION::default().transform;
         unsafe { rt.GetTransform(&mut base) };
-        for (i, slot) in s.slots.iter().enumerate() {
+        // A dragged slot goes over the others.
+        let order = (0..n).filter(|&i| s.lifted != Some(i)).chain(s.lifted);
+        for i in order.filter(|&i| (apart == Some(i)) == alone) {
+            let Some(slot) = s.slots.get(i) else { continue };
             // Coming in: faded and a little in toward the hub.
-            let come = s.slots_in.map_or(1.0, |(ms, back)| slot_in(i, n, ms, back));
+            let come = s.slots_in.map_or(1.0, |(ms, from, back)| slot_in(i, n, ms, from, back));
             if come <= 0.0 {
                 continue;
             }
@@ -466,7 +521,7 @@ impl Painter {
                     rt.PushLayer(&layer(come), None);
                 }
             }
-            let sunk = s.pressed == Some(i) && s.press > 0.0;
+            let sunk = s.pressed == Some(i) && s.press > 0.0 && s.lifted != Some(i);
             if sunk {
                 // Sinks in a little about its own middle.
                 let mut now = base;
@@ -488,6 +543,12 @@ impl Painter {
             if come < 1.0 || sunk {
                 unsafe { rt.SetTransform(&base) };
             }
+        }
+        if alone {
+            return Ok(());
+        }
+        for ring in s.rings {
+            self.ring(rt, ring, p)?;
         }
         let hub = self.layout(s.hub, &self.label, 92.0, 70.0)?;
         if s.hub_dx != 0.0 {
@@ -517,6 +578,45 @@ impl Painter {
         Ok(())
     }
 
+    /// An arc, or a dot, between the hub and the slots.
+    fn ring(&self, rt: &ID2D1DCRenderTarget, ring: &Ring, p: Palette) -> Result<()> {
+        let c = if ring.quiet { p.disabled } else { p.accent };
+        let ink = unsafe { rt.CreateSolidColorBrush(&color(c), None)? };
+        // High Contrast has a color for disabled things, whole at its faintest.
+        let whole_at = if p.outline && ring.quiet { ring::MUTED } else { 1.0 };
+        unsafe { ink.SetOpacity((ring.ink / whole_at).min(1.0)) };
+        let on = |turn: f32| {
+            let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+            pt!(RING_R * sin, -RING_R * cos)
+        };
+        let whole = |r: f32, point| D2D1_ELLIPSE { point, radiusX: r, radiusY: r };
+        unsafe {
+            if !ring.arc {
+                // A faint tail says which way the dot goes.
+                let tail = Ring { from: ring.from - TAIL, sweep: TAIL, arc: true, ink: 0.4, ..*ring };
+                self.ring(rt, &tail, p)?;
+                rt.FillEllipse(&whole(RING_W * 0.9, on(ring.from)), &ink);
+            } else if ring.sweep >= 0.999 {
+                rt.DrawEllipse(&whole(RING_R, pt!(0.0, 0.0)), &ink, RING_W, None);
+            } else if ring.sweep > 0.0 {
+                let path = self.d2d.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                sink.BeginFigure(on(ring.from), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: on(ring.from + ring.sweep),
+                    size: D2D_SIZE_F { width: RING_R, height: RING_R },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: if ring.sweep > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                });
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.Close()?;
+                rt.DrawGeometry(&path, &ink, RING_W, &self.round);
+            }
+        }
+        Ok(())
+    }
+
     /// One slot, in its state (normal, hot or fading, pressed, disabled, free).
     fn slot(
         &self,
@@ -530,19 +630,21 @@ impl Painter {
         let p = s.palette;
         let brush = |c| unsafe { rt.CreateSolidColorBrush(&color(c), None) };
         let n = s.slots.len();
+        let at = s.places.get(i).copied().unwrap_or(i as f32);
         {
             if slot.target == Target::Empty {
                 unsafe {
-                    rt.FillGeometry(&self.slot_shape(i, n, 0.0)?, faint, None);
+                    rt.FillGeometry(&self.slot_shape(at, n, 0.0)?, faint, None);
                     if p.outline {
-                        rt.DrawGeometry(&self.slot_shape(i, n, 0.5)?, disabled, 1.0, None);
+                        rt.DrawGeometry(&self.slot_shape(at, n, 0.5)?, disabled, 1.0, None);
                     }
                 }
                 return Ok(());
             }
             let off = slot.target == Target::Disabled;
             let hot = s.hot == Some(i);
-            let level = glow_level(i, n, s.hot, s.was_hot, s.glow);
+            let own = s.lifted == Some(i) || s.chosen.is_some_and(|c| c.slot == i);
+            let level = if own { 1.0 } else { glow_level(i, n, s.hot, s.was_hot, s.glow) };
             let (fill, ink) = if off {
                 (p.plate, disabled.clone())
             } else {
@@ -552,7 +654,7 @@ impl Painter {
                 )
             };
             unsafe {
-                let shape = self.slot_shape(i, n, 0.0)?;
+                let shape = self.slot_shape(at, n, 0.0)?;
                 if off {
                     rt.FillGeometry(&shape, &brush(fill)?, None);
                 } else {
@@ -565,10 +667,10 @@ impl Painter {
                 }
                 // Keyboard users must still see where they are on a disabled slot.
                 if p.outline || (off && hot) {
-                    rt.DrawGeometry(&self.slot_shape(i, n, 0.5)?, &ink, 1.0, None);
+                    rt.DrawGeometry(&self.slot_shape(at, n, 0.5)?, &ink, 1.0, None);
                 }
                 if s.pressed == Some(i) && !off {
-                    rt.DrawGeometry(&self.slot_shape(i, n, 4.0)?, on_accent, 2.0, None);
+                    rt.DrawGeometry(&self.slot_shape(at, n, 4.0)?, on_accent, 2.0, None);
                 }
             }
             // High Contrast keeps the system's colors; the highlight turns the icon back to on_accent.
@@ -582,9 +684,9 @@ impl Painter {
             };
             let icon_ink = tint.as_ref().unwrap_or(&ink);
             if s.names {
-                self.slot_text(rt, slot, i, n, &ink, icon_ink, fill)?;
+                self.slot_text(rt, slot, at, n, &ink, icon_ink, fill)?;
             } else {
-                self.slot_icon(rt, slot, i, n, icon_ink, fill)?;
+                self.slot_icon(rt, slot, at, n, icon_ink, fill)?;
             }
         }
         Ok(())
@@ -595,12 +697,12 @@ impl Painter {
         &self,
         rt: &ID2D1DCRenderTarget,
         slot: &Slot,
-        i: usize,
+        at: f32,
         n: usize,
         ink: &ID2D1SolidColorBrush,
         fill: u32,
     ) -> Result<()> {
-        let a = std::f32::consts::TAU * i as f32 / n as f32;
+        let a = std::f32::consts::TAU * at / n as f32;
         let (x, y) = (ICON_R * a.sin(), -ICON_R * a.cos());
         if let Some(image) = &slot.image {
             return self.image(rt, image, x, y, icons::ALONE, fill);
@@ -624,13 +726,13 @@ impl Painter {
         &self,
         rt: &ID2D1DCRenderTarget,
         slot: &Slot,
-        i: usize,
+        at: f32,
         n: usize,
         ink: &ID2D1SolidColorBrush,
         icon_ink: &ID2D1SolidColorBrush,
         fill: u32,
     ) -> Result<()> {
-        let a = std::f32::consts::TAU * i as f32 / n as f32;
+        let a = std::f32::consts::TAU * at / n as f32;
         let (x, y) = (ICON_R * a.sin(), -ICON_R * a.cos());
         let width: f32 = match n {
             // Slots at the sides leave more room across than those at the top.
@@ -644,7 +746,7 @@ impl Painter {
         let text_h = size.height.min(36.0);
         let top = y - (24.0 + 2.0 + text_h) / 2.0;
         let icon = self.layout(slot.icon.encode_utf8(&mut [0; 4]), &self.icon, 30.0, 24.0)?;
-        let digit = self.layout(&(i + 1).to_string(), &self.digit, 16.0, 24.0)?;
+        let digit = self.layout(&(at.round().rem_euclid(n as f32) as usize + 1).to_string(), &self.digit, 16.0, 24.0)?;
         unsafe {
             let plain = D2D1_DRAW_TEXT_OPTIONS_NONE;
             match &slot.image {
@@ -803,9 +905,9 @@ impl Painter {
     }
 
     /// Ring sector whose straight sides stay parallel to its neighbors' sides.
-    fn slot_shape(&self, i: usize, n: usize, inset: f32) -> Result<ID2D1PathGeometry> {
+    fn slot_shape(&self, at: f32, n: usize, inset: f32) -> Result<ID2D1PathGeometry> {
         let step = std::f32::consts::TAU / n as f32;
-        let mid = step * i as f32;
+        let mid = step * at;
         let (outer, inner) = (OUTER_R - inset, INNER_R + inset);
         let half = |r: f32| step / 2.0 - ((GAP / 2.0 + inset) / r).asin();
         let on = |r: f32, a: f32| pt!(r * a.sin(), -r * a.cos());
@@ -926,16 +1028,19 @@ mod tests {
 
     #[test]
     fn slots_come_in_around_the_wheel() {
-        // Forward: clockwise from the top; the last one is still on its way.
-        assert_eq!(slot_in(0, 8, 0.0, false), 0.0);
-        assert!(slot_in(0, 8, 40.0, false) > slot_in(1, 8, 40.0, false));
-        assert!(slot_in(1, 8, 40.0, false) > slot_in(7, 8, 40.0, false));
-        // Back: from the top the other way round, so slot 7 comes right after slot 0.
-        assert!(slot_in(7, 8, 40.0, true) > slot_in(1, 8, 40.0, true));
+        let at = |i, back| slot_in(i, 8, 60.0, 6, back);
+        // Forward: from the pressed slot 6 to both sides; the one across comes last.
+        assert_eq!(slot_in(6, 8, 0.0, 6, false), 0.0);
+        assert!(at(6, false) > at(7, false) && at(7, false) > at(0, false));
+        assert_eq!(at(7, false), at(5, false));
+        assert!(at(1, false) > at(2, false));
+        // Back: from across to slot 6.
+        assert!(at(2, true) > at(1, true) && at(5, true) > at(6, true));
         for i in 0..8 {
-            assert_eq!(slot_in(i, 8, page_in_ms(8), false), 1.0);
-            assert_eq!(slot_in(i, 8, page_in_ms(8), true), 1.0);
+            assert_eq!(slot_in(i, 8, page_in_ms(8), 6, false), 1.0);
+            assert_eq!(slot_in(i, 8, page_in_ms(8), 6, true), 1.0);
         }
+        assert_eq!(page_in_ms(8), 160.0);
     }
 
     #[test]
